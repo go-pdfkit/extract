@@ -147,7 +147,10 @@ func walkContext(ctx context.Context, d *reader.Document, page int, wantPictures
 			return nil, err
 		}
 	}
-	dec, err := d.PageContentDecoded(page)
+	// The reader's own ceiling is a gibibyte: the walk's budget is what it may
+	// hold, so the content is inflated to one byte past it, and a page that
+	// reaches that is refused by the charge below as ErrTooLarge, never held.
+	dec, err := d.PageContentDecodedLimit(page, maxBytes+1)
 	if err != nil {
 		return nil, err
 	}
