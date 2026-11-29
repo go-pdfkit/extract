@@ -2,6 +2,7 @@ package extract
 
 import (
 	"context"
+	"errors"
 	"strings"
 
 	"github.com/go-pdfkit/pdffont"
@@ -38,7 +39,27 @@ type extractor struct {
 	ctx   context.Context
 	err   error
 	ticks int
+	// ops counts every operation walked, in every stream and every time a form
+	// is drawn, since a form that draws itself is walked once per draw.
+	ops int
 }
+
+// maxOperations and maxRuns bound what one page may ask for, however long it is
+// given (a deadline limits time, not what is held while it runs: a form that
+// draws itself eight times, twelve deep, makes runs faster than any clock can
+// stop it). They are variables so that a test can lower them; no caller can.
+//
+// The largest real page measured, one arXiv figure, holds 4 579 973 operations,
+// and the limits sit an order of magnitude above it.
+var (
+	maxOperations = 1 << 25
+	maxRuns       = 1 << 21
+)
+
+// ErrTooLarge is returned, by [Runs], [Text], [Images] and their Context forms
+// alike, for a page whose walk asks for more operations or more text runs than
+// the limits allow. No partial result comes with it.
+var ErrTooLarge = errors.New("extract: the page asks for more operations or text runs than the limit allows")
 
 // ctxCheckEvery is how many operations pass between looks at the context.
 // Asking is a lock and an atomic read, dear beside a Tj but cheap beside the
@@ -50,17 +71,10 @@ const ctxCheckEvery = 16
 // Once true it stays true, so every loop up the stack unwinds without asking
 // again.
 func (e *extractor) stopped() bool {
-	if e.err != nil {
-		return true
+	if e.err == nil && e.ctx != nil {
+		e.err = e.ctx.Err()
 	}
-	if e.ctx == nil {
-		return false
-	}
-	if err := e.ctx.Err(); err != nil {
-		e.err = err
-		return true
-	}
-	return false
+	return e.err != nil
 }
 
 // run walks a content stream.
@@ -78,8 +92,12 @@ func (e *extractor) run(content []byte, resources reader.Dict, g state, depth in
 	var stack []state
 	for {
 		op, more := scan.Next()
-		if !more {
+		if !more || e.err != nil {
 			break
+		}
+		if e.ops++; e.ops > maxOperations {
+			e.err = ErrTooLarge
+			return
 		}
 		if e.ctx != nil {
 			if e.ticks++; e.ticks >= ctxCheckEvery || op.Operator == "Tf" || op.Operator == "Do" {
@@ -300,6 +318,10 @@ func (e *extractor) show(g *state, s []byte) {
 	// long. Nothing failed, and nothing was slow; the text was simply no
 	// longer text.
 	scale := start.scale()
+	if len(e.runs) >= maxRuns {
+		e.err = ErrTooLarge
+		return
+	}
 	e.runs = append(e.runs, Run{
 		Text:       text.String(),
 		X:          x,
