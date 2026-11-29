@@ -49,6 +49,54 @@ func TestTextContextRefusesACancelledContext(t *testing.T) {
 	}
 }
 
+// onceExpired answers with an error on exactly one question and nil on every
+// other, which is what tells a walk that remembers it was stopped from one
+// that only reacts to the question it is asked.
+type onceExpired struct {
+	context.Context
+	at, asked int
+}
+
+func (c *onceExpired) Err() error {
+	c.asked++
+	if c.asked == c.at {
+		return context.Canceled
+	}
+	return nil
+}
+
+func TestAWalkThatWasStoppedStaysStopped(t *testing.T) {
+	content := "BT /F1 12 Tf 20 100 Td " + strings.Repeat("(a) Tj ", 100000) + "ET"
+	d := pageWith(t, content, nil)
+	ctx := &onceExpired{Context: context.Background(), at: 3}
+	if _, err := TextContext(ctx, d, 1); !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v", err)
+	}
+	if ctx.asked > 8 {
+		t.Errorf("the context was asked %d times: the walk went on after it was stopped", ctx.asked)
+	}
+}
+
+func TestTextContextRefusesBeforeDecodingAnything(t *testing.T) {
+	// Page 99 does not exist: reading it is an error of its own, so the error
+	// that comes back says which came first, the question or the work.
+	d := pageWith(t, "BT /F1 12 Tf 20 100 Td (Hello) Tj ET", nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := TextContext(ctx, d, 99); !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want the context's", err)
+	}
+}
+
+func TestTextContextAcceptsNoContext(t *testing.T) {
+	d := pageWith(t, "BT /F1 12 Tf 20 100 Td (Hello) Tj ET", nil)
+	//lint:ignore SA1012 a nil context is documented to mean no bound
+	text, err := TextContext(nil, d, 1) //nolint:staticcheck
+	if err != nil || text != "Hello" {
+		t.Fatalf("TextContext(nil) = %q, %v", text, err)
+	}
+}
+
 func TestTextContextStopsWithinAFewOperationsOfItsDeadline(t *testing.T) {
 	// A hundred thousand Tj on one page: the unbounded walk reads them all.
 	content := "BT /F1 12 Tf 20 100 Td " + strings.Repeat("(a) Tj ", 100000) + "ET"
