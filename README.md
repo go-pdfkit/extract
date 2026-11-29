@@ -11,6 +11,9 @@ the images it places.
 ```go
 text, err := extract.Text(doc, 1)     // the page as words, lines put back together
 runs, err := extract.Runs(doc, 1)     // every piece, with its place and its size
+// For a file you did not write, bound the walk: TextContext and RunsContext
+// stop within a few operations of ctx's deadline and return its error.
+text, err = extract.TextContext(ctx, doc, 1)
 imgs, err := extract.Images(doc, 1)   // every picture, and where it lands
 tabs, err := extract.Tables(doc, 1)   // the grids its text lines up into
 

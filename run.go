@@ -1,6 +1,7 @@
 package extract
 
 import (
+	"context"
 	"strings"
 
 	"github.com/go-pdfkit/pdffont"
@@ -31,11 +32,40 @@ type extractor struct {
 	// and the next operation of the outer stream sets them back.
 	op    Span
 	depth int
+	// ctx bounds the walk and is nil when nothing does; err is why the walk
+	// stopped early, which is ctx's error, and ticks counts operations since
+	// ctx was last asked.
+	ctx   context.Context
+	err   error
+	ticks int
+}
+
+// ctxCheckEvery is how many operations pass between looks at the context.
+// Asking is a lock and an atomic read, dear beside a Tj but cheap beside the
+// font loading and decoding an operation can start, so it is also asked
+// whenever a font is loaded and a form entered (see stopped).
+const ctxCheckEvery = 16
+
+// stopped says whether the walk has been told to stop, and remembers why.
+// Once true it stays true, so every loop up the stack unwinds without asking
+// again.
+func (e *extractor) stopped() bool {
+	if e.err != nil {
+		return true
+	}
+	if e.ctx == nil {
+		return false
+	}
+	if err := e.ctx.Err(); err != nil {
+		e.err = err
+		return true
+	}
+	return false
 }
 
 // run walks a content stream.
 func (e *extractor) run(content []byte, resources reader.Dict, g state, depth int) {
-	if depth > maxFormDepth {
+	if depth > maxFormDepth || e.stopped() {
 		return
 	}
 	// The operations are taken one at a time rather than all at once. The
@@ -50,6 +80,14 @@ func (e *extractor) run(content []byte, resources reader.Dict, g state, depth in
 		op, more := scan.Next()
 		if !more {
 			break
+		}
+		if e.ctx != nil {
+			if e.ticks++; e.ticks >= ctxCheckEvery || op.Operator == "Tf" || op.Operator == "Do" {
+				e.ticks = 0
+				if e.stopped() {
+					return
+				}
+			}
 		}
 		n := numbers(op.Operands)
 		e.op, e.depth = Span{From: op.Start, To: op.End}, depth

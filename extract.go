@@ -9,6 +9,7 @@
 package extract
 
 import (
+	"context"
 	"sort"
 	"strings"
 
@@ -87,9 +88,28 @@ func Text(d *reader.Document, page int) (string, error) {
 	return Assemble(runs), nil
 }
 
+// TextContext is [Text] bounded by ctx: when ctx is cancelled or its deadline
+// passes the walk of the page's content stops, within a few operations, and
+// ctx's error comes back ([context.Canceled] or [context.DeadlineExceeded],
+// for errors.Is) with no text. A page read from a file one did not write can
+// be made to take as long as its writer likes, and Text has no way to say
+// enough; this is it. A nil ctx is [context.Background].
+func TextContext(ctx context.Context, d *reader.Document, page int) (string, error) {
+	runs, err := RunsContext(ctx, d, page)
+	if err != nil {
+		return "", err
+	}
+	return Assemble(runs), nil
+}
+
 // Runs is every piece of text on the page, in the order it was drawn.
 func Runs(d *reader.Document, page int) ([]Run, error) {
-	e, err := walk(d, page, false)
+	return RunsContext(context.Background(), d, page)
+}
+
+// RunsContext is [Runs] bounded by ctx, as [TextContext] is [Text]'s.
+func RunsContext(ctx context.Context, d *reader.Document, page int) ([]Run, error) {
+	e, err := walkContext(ctx, d, page, false)
 	if err != nil {
 		return nil, err
 	}
@@ -114,6 +134,19 @@ func Runs(d *reader.Document, page int) ([]Run, error) {
 // land is still noted either way, since that costs a matrix multiply; only the
 // bytes are left alone.
 func walk(d *reader.Document, page int, wantPictures bool) (*extractor, error) {
+	return walkContext(context.Background(), d, page, wantPictures)
+}
+
+// walkContext is walk bounded by ctx, which may be nil. The context is looked
+// at before the page's content is decoded and again after the walk, so a page
+// that ran out of time is never reported as read: half a page of text would
+// look, to the caller, like a page that says less.
+func walkContext(ctx context.Context, d *reader.Document, page int, wantPictures bool) (*extractor, error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+	}
 	dec, err := d.PageContentDecoded(page)
 	if err != nil {
 		return nil, err
@@ -124,8 +157,11 @@ func walk(d *reader.Document, page int, wantPictures bool) (*extractor, error) {
 	content := dec.Data
 	p, _ := d.Page(page)
 	resources, _ := d.GetDict(p, "Resources")
-	e := &extractor{doc: d, fonts: map[int]*pdffont.Font{}, wantPictures: wantPictures}
+	e := &extractor{doc: d, fonts: map[int]*pdffont.Font{}, wantPictures: wantPictures, ctx: ctx}
 	e.run(content, resources, initialState(d, p), 0)
+	if e.err != nil {
+		return nil, e.err
+	}
 	return e, nil
 }
 
