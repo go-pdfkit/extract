@@ -158,9 +158,14 @@ func walkContext(ctx context.Context, d *reader.Document, page int, wantPictures
 	p, _ := d.Page(page)
 	resources, _ := d.GetDict(p, "Resources")
 	e := &extractor{doc: d, fonts: map[int]*pdffont.Font{}, wantPictures: wantPictures, ctx: ctx}
-	e.run(content, resources, initialState(d, p), 0)
+	// The decoded content is held for the whole walk.
+	if e.charge(int64(len(content))) {
+		e.run(content, resources, initialState(d, p), 0)
+	}
 	if e.err != nil {
-		return nil, e.err
+		// What was gathered comes back with the error, for a test to measure; the
+		// exported functions drop it.
+		return e, e.err
 	}
 	return e, nil
 }

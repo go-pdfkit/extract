@@ -20,17 +20,21 @@ import (
 // a subset of one names nothing worth reading and has no code-to-name
 // encoding at all — but it does carry character maps, and walking through one
 // to the glyph and back out of another says which character the glyph is for.
-func attachProgram(f *pdffont.Font) {
+//
+// It returns the size of the decoded program it read, which is what the font
+// holds on top of its dictionary.
+func attachProgram(f *pdffont.Font) int64 {
 	if f.Kind() == pdffont.Composite {
-		return
+		return 0
 	}
 	key, data, ok := f.Program()
 	if !ok {
-		return
+		return 0
 	}
+	held := int64(len(data))
 	program, err := readProgram(key, data)
 	if err != nil {
-		return
+		return held
 	}
 	maps := chooseCharacterMaps(program)
 	// Only a simple font reaches here, and its codes are bytes.
@@ -43,6 +47,7 @@ func attachProgram(f *pdffont.Font) {
 		}
 		return "", false
 	})
+	return held
 }
 
 // runeByName asks the program's own encoding what it calls a code, and reads

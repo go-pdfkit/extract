@@ -42,6 +42,8 @@ type extractor struct {
 	// ops counts every operation walked, in every stream and every time a form
 	// is drawn, since a form that draws itself is walked once per draw.
 	ops int
+	// bytes is what the walk holds now, against maxBytes.
+	bytes int64
 }
 
 // maxOperations and maxRuns bound what one page may ask for, however long it is
@@ -56,10 +58,48 @@ var (
 	maxRuns       = 1 << 21
 )
 
+// maxBytes is the byte budget of one walk: what the walk may hold at once, in
+// the page's decoded content, the forms being walked, the runs and images kept,
+// and the fonts read. The counts above bound how many things a page asks for;
+// they are far too loose to bound what those things weigh (a stream of Tj
+// operators held 14, 21, 72 and 121 MB after 250 ms, 500 ms, 1 s and 2 s), and
+// a deadline bounds time, not memory. This bounds memory whatever the time.
+//
+// 256 MiB sits above the largest real page measured (one arXiv figure: 84.8 MB
+// of content stream and 4 579 973 operations) with room for what the walk keeps
+// of it. A form's decoded content is held only while the form is walked, and is
+// given back after. It is a variable so that a test can lower it; no caller can.
+var maxBytes int64 = 256 << 20
+
+// What the walk charges for things whose size it cannot read off a slice: the
+// struct a run or an image is, and the tables a font read from a dictionary
+// holds beyond its embedded program.
+const (
+	runBytes   = 160 // a Run is about 120 bytes, and the slice holding it has room to grow
+	imageBytes = 256 // an Image is about 200 bytes with its matrix and name
+	fontBytes  = 4 << 10
+)
+
 // ErrTooLarge is returned, by [Runs], [Text], [Images] and their Context forms
-// alike, for a page whose walk asks for more operations or more text runs than
-// the limits allow. No partial result comes with it.
-var ErrTooLarge = errors.New("extract: the page asks for more operations or text runs than the limit allows")
+// alike, for a page whose walk asks for more operations, more text runs or more
+// bytes than the limits allow. No partial result comes with it.
+var ErrTooLarge = errors.New("extract: the page asks for more operations, text runs or bytes than the limit allows")
+
+// charge adds n bytes to what the walk holds, and ends the walk with
+// ErrTooLarge when that is past the budget. It reports whether the walk goes on.
+func (e *extractor) charge(n int64) bool {
+	if e.err != nil {
+		return false
+	}
+	if e.bytes += n; e.bytes > maxBytes {
+		e.err = ErrTooLarge
+		return false
+	}
+	return true
+}
+
+// release gives back what a form held once it has been walked.
+func (e *extractor) release(n int64) { e.bytes -= n }
 
 // ctxCheckEvery is how many operations pass between looks at the context.
 // Asking is a lock and an atomic read, dear beside a Tj but cheap beside the
@@ -221,8 +261,7 @@ func (e *extractor) font(name reader.Name, resources reader.Dict) *pdffont.Font 
 		if !ok {
 			return nil
 		}
-		f := pdffont.Read(e.doc, dict)
-		attachProgram(f)
+		f := e.readFont(dict)
 		e.fonts[ref.Num] = f
 		return f
 	}
@@ -230,8 +269,15 @@ func (e *extractor) font(name reader.Name, resources reader.Dict) *pdffont.Font 
 	if !ok {
 		return nil
 	}
+	return e.readFont(dict)
+}
+
+// readFont reads a font and its program, and charges what it holds. A font
+// named by reference is read once and charged once; one written into the
+// resources is read at every Tf, and charged at every one.
+func (e *extractor) readFont(dict reader.Dict) *pdffont.Font {
 	f := pdffont.Read(e.doc, dict)
-	attachProgram(f)
+	e.charge(fontBytes + attachProgram(f))
 	return f
 }
 
@@ -320,6 +366,9 @@ func (e *extractor) show(g *state, s []byte) {
 	scale := start.scale()
 	if len(e.runs) >= maxRuns {
 		e.err = ErrTooLarge
+		return
+	}
+	if !e.charge(runBytes + int64(text.Len())) {
 		return
 	}
 	e.runs = append(e.runs, Run{

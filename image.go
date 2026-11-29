@@ -95,6 +95,12 @@ func (e *extractor) doForm(g *state, stream *reader.Stream, resources reader.Dic
 	if err != nil || img != "" {
 		return
 	}
+	// The form's content is held while it is walked, and only then.
+	held := int64(len(data))
+	if !e.charge(held) {
+		return
+	}
+	defer e.release(held)
 	inner := *g
 	if m := floatArray(e.doc, stream.Dict.Get("Matrix")); len(m) >= 6 {
 		inner.ctm = matrix{m[0], m[1], m[2], m[3], m[4], m[5]}.mul(g.ctm)
@@ -138,9 +144,16 @@ func (e *extractor) noteImage(g *state, name string, dict reader.Dict, raw []byt
 		data, filter, err := reader.Decode(dict, raw, e.doc.Resolver())
 		if err == nil {
 			img.Data, img.Filter = data, filter
+			// Only decoded data is new memory; the raw bytes belong to the document.
+			if !e.charge(int64(len(data))) {
+				return
+			}
 		} else {
 			img.Data = raw
 		}
+	}
+	if !e.charge(imageBytes) {
+		return
 	}
 	e.images = append(e.images, img)
 }
