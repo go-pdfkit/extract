@@ -5,6 +5,8 @@ import (
 	"errors"
 	"strings"
 	"testing"
+
+	"github.com/go-pdfkit/reader"
 )
 
 // expiring is a context that runs out after a number of questions rather than
@@ -77,6 +79,29 @@ func TestAWalkThatWasStoppedStaysStopped(t *testing.T) {
 	}
 }
 
+func TestAFormThatWasStoppedStopsThePageThatDrewIt(t *testing.T) {
+	// The context gives out on the question asked on entering the form; the
+	// page that drew it has a hundred thousand operations still to go, and the
+	// next time it looks it must see that it was stopped, not ask again and
+	// be told all is well.
+	content := "q /Fm1 Do Q BT " + strings.Repeat("(a) Tj ", 100000) + "ET"
+	d := pageWith(t, content, func(w *reader.Writer, res reader.Dict) {
+		form := w.Add(&reader.Stream{Dict: reader.Dict{
+			"Type": reader.Name("XObject"), "Subtype": reader.Name("Form"),
+			"BBox": reader.Array{reader.Integer(0), reader.Integer(0), reader.Integer(100), reader.Integer(100)},
+		}, Raw: []byte("BT (b) Tj ET")})
+		res["XObject"] = reader.Dict{"Fm1": form}
+	})
+	// Questions: the walk's first, the page's entry, the Do, the form's entry.
+	ctx := &onceExpired{Context: context.Background(), at: 4}
+	if _, err := TextContext(ctx, d, 1); !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v", err)
+	}
+	if ctx.asked != 4 {
+		t.Errorf("the context was asked %d times, want 4: the page went on after its form was stopped", ctx.asked)
+	}
+}
+
 func TestTextContextRefusesBeforeDecodingAnything(t *testing.T) {
 	// Page 99 does not exist: reading it is an error of its own, so the error
 	// that comes back says which came first, the question or the work.
@@ -90,6 +115,11 @@ func TestTextContextRefusesBeforeDecodingAnything(t *testing.T) {
 
 func TestTextContextAcceptsNoContext(t *testing.T) {
 	d := pageWith(t, "BT /F1 12 Tf 20 100 Td (Hello) Tj ET", nil)
+	defer func() {
+		if r := recover(); r != nil {
+			t.Errorf("a nil context, documented to mean no bound, panicked: %v", r)
+		}
+	}()
 	//lint:ignore SA1012 a nil context is documented to mean no bound
 	text, err := TextContext(nil, d, 1) //nolint:staticcheck
 	if err != nil || text != "Hello" {
