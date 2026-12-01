@@ -111,3 +111,35 @@ func TestADamagedFormIsSkippedNotRefused(t *testing.T) {
 		t.Errorf("a form with an unknown filter: %v", err)
 	}
 }
+
+// A form that is a picture (a JPEG, say) is not content to walk, even when its
+// bytes read like content.
+func TestAFormThatIsAPictureIsNotWalked(t *testing.T) {
+	d := pageWith(t, "/Fm1 Do", func(w *reader.Writer, res reader.Dict) {
+		res["XObject"] = reader.Dict{"Fm1": w.Add(&reader.Stream{Dict: reader.Dict{
+			"Type": reader.Name("XObject"), "Subtype": reader.Name("Form"),
+			"Filter": reader.Name("DCTDecode"),
+			"BBox":   reader.Array{reader.Integer(0), reader.Integer(0), reader.Integer(100), reader.Integer(100)},
+		}, Raw: []byte("BT /F1 12 Tf 20 100 Td (x) Tj ET")})}
+	})
+	runs, err := Runs(d, 1)
+	if err != nil || len(runs) != 0 {
+		t.Errorf("a form held as a JPEG gave %d runs, err %v", len(runs), err)
+	}
+}
+
+// The picture that went past the budget is not handed back on the way out.
+func TestARefusedPictureIsNotReturned(t *testing.T) {
+	d := pageWith(t, "/Im1 Do", func(w *reader.Writer, res reader.Dict) {
+		res["XObject"] = reader.Dict{"Im1": w.Add(&reader.Stream{Dict: reader.Dict{
+			"Type": reader.Name("XObject"), "Subtype": reader.Name("Image"),
+			"Filter": reader.Name("FlateDecode"),
+			"Width":  reader.Integer(1), "Height": reader.Integer(1),
+		}, Raw: bomb(8 << 20)})}
+	})
+	loweredBytes(t, 1<<20)
+	imgs, err := Images(d, 1)
+	if !errors.Is(err, ErrTooLarge) || len(imgs) != 0 {
+		t.Errorf("a refused picture: %d returned, err %v", len(imgs), err)
+	}
+}

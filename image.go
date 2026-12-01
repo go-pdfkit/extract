@@ -171,9 +171,9 @@ func (e *extractor) noteImage(g *state, name string, dict reader.Dict, raw []byt
 			if !e.charge(int64(len(data))) {
 				return
 			}
-		} else if e.err != nil {
-			return
 		} else {
+			// A picture the budget refused ended the walk, and the charge for
+			// its record below is then refused too.
 			img.Data = raw
 		}
 	}
