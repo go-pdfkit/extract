@@ -1,6 +1,9 @@
 package extract
 
 import (
+	"strconv"
+	"strings"
+
 	"github.com/go-pdfkit/reader"
 )
 
@@ -88,11 +91,32 @@ func (e *extractor) doXObject(g *state, operands []reader.Object, resources read
 	}
 }
 
+// decode undoes a stream's filters, strictly (a chain that cannot be finished
+// gives nothing), inflating no further than the budget has left. The reader's
+// own ceiling is a gibibyte, and a stream decoded at it and charged afterwards
+// is held in full before the budget looks at it. A stream that passes what is
+// left ends the walk with ErrTooLarge, as the charge of one that was held would
+// have; any other failure is the caller's to treat as it always has.
+func (e *extractor) decode(dict reader.Dict, raw []byte) (data []byte, filter reader.Name, ok bool) {
+	// One byte more than is left, so that a stream of exactly what is left
+	// passes and one byte over it is seen. charge keeps e.bytes within
+	// maxBytes, so this is at least one.
+	limit := maxBytes - e.bytes + 1
+	dec := reader.DecodeRecoveringLimit(dict, raw, e.doc.Resolver(), limit)
+	if dec.Recovered {
+		if dec.Cause != nil && strings.Contains(dec.Cause.Error(), "exceeds "+strconv.FormatInt(limit, 10)+" bytes") {
+			e.err = ErrTooLarge
+		}
+		return nil, "", false
+	}
+	return dec.Data, dec.Image, true
+}
+
 // doForm walks into a form, which is a piece of a page held apart and drawn
 // where the page says.
 func (e *extractor) doForm(g *state, stream *reader.Stream, resources reader.Dict, depth int) {
-	data, img, err := e.doc.DecodeStream(stream)
-	if err != nil || img != "" {
+	data, img, ok := e.decode(stream.Dict, stream.Raw)
+	if !ok || img != "" {
 		return
 	}
 	// The form's content is held while it is walked, and only then.
@@ -141,13 +165,14 @@ func (e *extractor) noteImage(g *state, name string, dict reader.Dict, raw []byt
 	// picture's filters to hand it nothing is the most expensive thing a page
 	// can be made to do.
 	if e.wantPictures {
-		data, filter, err := reader.Decode(dict, raw, e.doc.Resolver())
-		if err == nil {
+		if data, filter, ok := e.decode(dict, raw); ok {
 			img.Data, img.Filter = data, filter
 			// Only decoded data is new memory; the raw bytes belong to the document.
 			if !e.charge(int64(len(data))) {
 				return
 			}
+		} else if e.err != nil {
+			return
 		} else {
 			img.Data = raw
 		}
