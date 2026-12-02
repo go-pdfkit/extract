@@ -4,7 +4,7 @@ go 1.27.4
 
 require (
 	github.com/go-opentype/fonts v0.14.0
-	github.com/go-opentype/opentype v0.22.0
+	github.com/go-opentype/opentype v0.27.0
 	github.com/go-pdfkit/pdffont v0.4.0
 	github.com/go-pdfkit/reader v0.22.0
 )
