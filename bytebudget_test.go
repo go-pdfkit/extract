@@ -137,9 +137,9 @@ func TestByteBudgetChargesDecodedPictures(t *testing.T) {
 	}
 }
 
-// A font written into the resources is read at every Tf and charged at every
-// one; a font named by reference is read and charged once.
-func TestByteBudgetChargesAFontReadAtEveryTf(t *testing.T) {
+// A font written into the resources is read once per walk, like one named by
+// reference, and charged once: it used to be read and charged at every Tf.
+func TestByteBudgetChargesAnInlineFontOnce(t *testing.T) {
 	const tfs = 100
 	inline := func(t *testing.T) *reader.Document {
 		return pageWith(t, strings.Repeat("/F2 12 Tf ", tfs), func(w *reader.Writer, res reader.Dict) {
@@ -147,13 +147,13 @@ func TestByteBudgetChargesAFontReadAtEveryTf(t *testing.T) {
 		})
 	}
 	content := int64(len(strings.Repeat("/F2 12 Tf ", tfs)))
-	loweredBytes(t, content+tfs*fontBytes/2)
+	loweredBytes(t, content+fontBytes/2)
 	if _, err := Runs(inline(t), 1); !errors.Is(err, ErrTooLarge) {
-		t.Errorf("a hundred reads of an inline font: %v", err)
+		t.Errorf("one read of an inline font, not paid for: %v", err)
 	}
-	loweredBytes(t, content+tfs*fontBytes)
+	loweredBytes(t, content+fontBytes+100)
 	if _, err := Runs(inline(t), 1); err != nil {
-		t.Errorf("a hundred reads of an inline font, charged in full: %v", err)
+		t.Errorf("a hundred Tf of one inline font, charged once: %v", err)
 	}
 	loweredBytes(t, int64(len(strings.Repeat("/F1 12 Tf ", tfs)))+fontBytes)
 	if _, err := Runs(pageWith(t, strings.Repeat("/F1 12 Tf ", tfs), nil), 1); err != nil {

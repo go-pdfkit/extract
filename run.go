@@ -3,6 +3,7 @@ package extract
 import (
 	"context"
 	"errors"
+	"reflect"
 	"strings"
 
 	"github.com/go-pdfkit/pdffont"
@@ -19,6 +20,9 @@ type extractor struct {
 	doc   *reader.Document
 	runs  []Run
 	fonts map[int]*pdffont.Font
+	// directFonts caches the fonts written into the resources, by the identity
+	// of their dictionary.
+	directFonts map[uintptr]*pdffont.Font
 	// tm is where the next glyph goes and tlm where the line began; both
 	// belong to the page rather than to the graphics state.
 	tm, tlm matrix
@@ -284,7 +288,19 @@ func (e *extractor) font(name reader.Name, resources reader.Dict) *pdffont.Font 
 	if !ok {
 		return nil
 	}
-	return e.readFont(dict)
+	// A font written in place has no object number to cache it by, and was read
+	// again at every Tf, each read decoding its streams with no time check. The
+	// dictionary is a map the resources hold, so its identity is the key.
+	key := reflect.ValueOf(dict).Pointer()
+	if f, seen := e.directFonts[key]; seen {
+		return f
+	}
+	f := e.readFont(dict)
+	if e.directFonts == nil {
+		e.directFonts = map[uintptr]*pdffont.Font{}
+	}
+	e.directFonts[key] = f
+	return f
 }
 
 // readFont reads a font and its program, and charges what it holds. A font
