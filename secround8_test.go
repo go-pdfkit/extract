@@ -92,3 +92,39 @@ func TestACompositeFontProgramIsCharged(t *testing.T) {
 		t.Fatalf("a composite program was charged %d bytes, want its 50000", got)
 	}
 }
+
+// A composite font's program is charged but never parsed: its codes are
+// two-byte CIDs, and the byte-wide fallback a simple font gets would read them
+// wrongly. A real TrueType program is what tells the two apart.
+func TestACompositeFontProgramIsHeldButNotParsed(t *testing.T) {
+	// Code 'A' reaches glyph 5 through the symbol subtable and the font says
+	// glyph 5 is 'Z': a simple font reads 'A' as "Z", a composite one must not.
+	ttf := fontWithCmaps([]cmapSpec{
+		{3, 0, map[rune]uint16{0xF041: 5}},
+		{3, 1, map[rune]uint16{'Z': 5}},
+	})
+	d := pageWith(t, "/F2 12 Tf", func(w *reader.Writer, res reader.Dict) {
+		file := w.Add(&reader.Stream{Dict: reader.Dict{"Length1": reader.Integer(len(ttf))}, Raw: ttf})
+		desc := w.Add(reader.Dict{"Type": reader.Name("FontDescriptor"), "FontName": reader.Name("X"),
+			"Flags": reader.Integer(4), "FontFile2": file})
+		cid := w.Add(reader.Dict{"Type": reader.Name("Font"), "Subtype": reader.Name("CIDFontType2"),
+			"BaseFont": reader.Name("X"), "FontDescriptor": desc})
+		res["Font"] = reader.Dict{"F2": w.Add(reader.Dict{"Type": reader.Name("Font"),
+			"Subtype": reader.Name("Type0"), "BaseFont": reader.Name("X"),
+			"Encoding": reader.Name("Identity-H"), "DescendantFonts": reader.Array{cid}})}
+	})
+	p, _ := d.Page(1)
+	res, _ := d.GetDict(p, "Resources")
+	fonts, _ := d.GetDict(res, "Font")
+	dict, _ := d.GetDict(fonts, "F2")
+	f := pdffont.Read(d, dict)
+	if f.Kind() != pdffont.Composite {
+		t.Fatalf("kind %v", f.Kind())
+	}
+	if got := attachProgram(f); got != int64(len(ttf)) {
+		t.Fatalf("charged %d bytes, want %d", got, len(ttf))
+	}
+	if s, ok := f.Text('A'); ok {
+		t.Fatalf("a composite font read its program as a simple one: %q", s)
+	}
+}
