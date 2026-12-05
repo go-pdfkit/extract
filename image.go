@@ -1,8 +1,7 @@
 package extract
 
 import (
-	"strconv"
-	"strings"
+	"errors"
 
 	"github.com/go-pdfkit/reader"
 )
@@ -102,9 +101,9 @@ func (e *extractor) decode(dict reader.Dict, raw []byte) (data []byte, filter re
 	// passes and one byte over it is seen. charge keeps e.bytes within
 	// maxBytes, so this is at least one.
 	limit := maxBytes - e.bytes + 1
-	dec := reader.DecodeRecoveringLimit(dict, raw, e.doc.Resolver(), limit)
+	dec := reader.DecodeRecoveringBudget(dict, raw, e.doc.Resolver(), reader.DecodeBudget{Limit: limit, Charge: e.chargeDecode})
 	if dec.Recovered {
-		if dec.Cause != nil && strings.Contains(dec.Cause.Error(), "exceeds "+strconv.FormatInt(limit, 10)+" bytes") {
+		if errors.Is(dec.Cause, reader.ErrOverBudget) {
 			e.err = ErrTooLarge
 		}
 		return nil, "", false

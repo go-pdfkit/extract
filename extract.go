@@ -161,6 +161,11 @@ func walkContext(ctx context.Context, d *reader.Document, page int, wantPictures
 	p, _ := d.Page(page)
 	resources, _ := d.GetDict(p, "Resources")
 	e := &extractor{doc: d, fonts: map[int]*pdffont.Font{}, wantPictures: wantPictures, ctx: ctx}
+	// Every stream decoded for this walk, inside pdffont too, goes through the
+	// walk's account; the document's own budget is put back afterwards.
+	prev := d.DecodeBudget()
+	d.SetDecodeBudget(reader.DecodeBudget{Limit: maxBytes + 1, Charge: e.chargeDecode})
+	defer d.SetDecodeBudget(prev)
 	// The decoded content is held for the whole walk.
 	if e.charge(int64(len(content))) {
 		e.run(content, resources, initialState(d, p), 0)

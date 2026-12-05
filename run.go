@@ -3,6 +3,7 @@ package extract
 import (
 	"context"
 	"errors"
+	"reflect"
 	"strings"
 
 	"github.com/go-pdfkit/pdffont"
@@ -19,6 +20,9 @@ type extractor struct {
 	doc   *reader.Document
 	runs  []Run
 	fonts map[int]*pdffont.Font
+	// directFonts caches the fonts written into the resources, by the identity
+	// of their dictionary.
+	directFonts map[uintptr]*pdffont.Font
 	// tm is where the next glyph goes and tlm where the line began; both
 	// belong to the page rather than to the graphics state.
 	tm, tlm matrix
@@ -96,6 +100,21 @@ func (e *extractor) charge(n int64) bool {
 		return false
 	}
 	return true
+}
+
+// chargeDecode is the reader's charge hook for every stream the walk decodes,
+// including those decoded inside pdffont, which no call site here can see. It
+// refuses a growth that does not fit in what the walk has left, and ends the
+// walk with ErrTooLarge. It does not reserve: the keeper of the bytes does.
+func (e *extractor) chargeDecode(n int64) error {
+	if e.err != nil {
+		return ErrTooLarge
+	}
+	if n > maxBytes-e.bytes {
+		e.err = ErrTooLarge
+		return ErrTooLarge
+	}
+	return nil
 }
 
 // release gives back what a form held once it has been walked.
@@ -269,7 +288,19 @@ func (e *extractor) font(name reader.Name, resources reader.Dict) *pdffont.Font 
 	if !ok {
 		return nil
 	}
-	return e.readFont(dict)
+	// A font written in place has no object number to cache it by, and was read
+	// again at every Tf, each read decoding its streams with no time check. The
+	// dictionary is a map the resources hold, so its identity is the key.
+	key := reflect.ValueOf(dict).Pointer()
+	if f, seen := e.directFonts[key]; seen {
+		return f
+	}
+	f := e.readFont(dict)
+	if e.directFonts == nil {
+		e.directFonts = map[uintptr]*pdffont.Font{}
+	}
+	e.directFonts[key] = f
+	return f
 }
 
 // readFont reads a font and its program, and charges what it holds. A font
@@ -277,7 +308,10 @@ func (e *extractor) font(name reader.Name, resources reader.Dict) *pdffont.Font 
 // resources is read at every Tf, and charged at every one.
 func (e *extractor) readFont(dict reader.Dict) *pdffont.Font {
 	f := pdffont.Read(e.doc, dict)
-	e.charge(fontBytes + attachProgram(f))
+	if e.err != nil {
+		return nil
+	}
+	e.charge(fontBytes + f.HeldBytes() + attachProgram(f))
 	return f
 }
 
