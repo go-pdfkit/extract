@@ -30,6 +30,25 @@ func liveHeap() uint64 {
 	return m.HeapAlloc
 }
 
+// simpleFontCost is what reading simpleFont charges: the entry plus what the
+// font holds, its width runs included (pdffont counts them in HeldBytes). It is
+// measured from a walk with room to spare, so the tests state their budgets
+// against the real cost and not against a constant that the font may outgrow.
+func simpleFontCost(t *testing.T) int64 {
+	t.Helper()
+	const content = "/F1 12 Tf"
+	loweredBytes(t, 1<<30)
+	e, err := walkContext(nil, pageWith(t, content, nil), 1, false) //nolint:staticcheck // nil is documented
+	if err != nil {
+		t.Fatal(err)
+	}
+	cost := e.bytes - int64(len(content))
+	if cost < fontBytes {
+		t.Fatalf("a font costs %d, less than its entry %d", cost, fontBytes)
+	}
+	return cost
+}
+
 // A stream of one operator, repeated, keeps what it shows. With the budget the
 // live heap stays under it; without, the same stream holds several times that.
 func TestByteBudgetBoundsLiveHeapOnARepeatingStream(t *testing.T) {
@@ -137,9 +156,9 @@ func TestByteBudgetChargesDecodedPictures(t *testing.T) {
 	}
 }
 
-// A font written into the resources is read at every Tf and charged at every
-// one; a font named by reference is read and charged once.
-func TestByteBudgetChargesAFontReadAtEveryTf(t *testing.T) {
+// A font written into the resources is read once per walk, like one named by
+// reference, and charged once: it used to be read and charged at every Tf.
+func TestByteBudgetChargesAnInlineFontOnce(t *testing.T) {
 	const tfs = 100
 	inline := func(t *testing.T) *reader.Document {
 		return pageWith(t, strings.Repeat("/F2 12 Tf ", tfs), func(w *reader.Writer, res reader.Dict) {
@@ -147,15 +166,16 @@ func TestByteBudgetChargesAFontReadAtEveryTf(t *testing.T) {
 		})
 	}
 	content := int64(len(strings.Repeat("/F2 12 Tf ", tfs)))
-	loweredBytes(t, content+tfs*fontBytes/2)
+	loweredBytes(t, content+fontBytes/2)
 	if _, err := Runs(inline(t), 1); !errors.Is(err, ErrTooLarge) {
-		t.Errorf("a hundred reads of an inline font: %v", err)
+		t.Errorf("one read of an inline font, not paid for: %v", err)
 	}
-	loweredBytes(t, content+tfs*fontBytes)
+	cost := simpleFontCost(t)
+	loweredBytes(t, content+cost+100)
 	if _, err := Runs(inline(t), 1); err != nil {
-		t.Errorf("a hundred reads of an inline font, charged in full: %v", err)
+		t.Errorf("a hundred Tf of one inline font, charged once: %v", err)
 	}
-	loweredBytes(t, int64(len(strings.Repeat("/F1 12 Tf ", tfs)))+fontBytes)
+	loweredBytes(t, int64(len(strings.Repeat("/F1 12 Tf ", tfs)))+cost)
 	if _, err := Runs(pageWith(t, strings.Repeat("/F1 12 Tf ", tfs), nil), 1); err != nil {
 		t.Errorf("a hundred Tf of one referenced font: %v", err)
 	}
@@ -189,7 +209,8 @@ func TestByteBudgetChargesAnEmbeddedProgram(t *testing.T) {
 // on the first of them the others add nothing and the walk ends.
 func TestByteBudgetEndsAWalkMidOperation(t *testing.T) {
 	content := "BT /F1 12 Tf [(a) (b) (c)] TJ ET"
-	loweredBytes(t, int64(len(content))+fontBytes+runBytes+1) // room for one run
+	cost := simpleFontCost(t)
+	loweredBytes(t, int64(len(content))+cost+runBytes+1) // room for one run
 	d := pageWith(t, content, nil)
 	e, err := walkContext(nil, d, 1, false) //nolint:staticcheck // nil is documented
 	if !errors.Is(err, ErrTooLarge) {
