@@ -14,6 +14,13 @@ import (
 // to be drawing itself.
 const maxFormDepth = 12
 
+// maxSaveDepth is how many q operators may be open at once in one content
+// stream: the renderer's own ceiling (render.maxSaveDepth), for the same reason.
+// The saved states are about 700 bytes each, and 4 million of them (a 17 KB
+// file) took 2.8 GiB. Annex C of ISO 32000 gives a figure this package did not
+// open; 256 is above any nesting a producer writes (a few tens at most).
+const maxSaveDepth = 256
+
 // An extractor walks a content stream keeping just enough state to say where
 // each piece of text was drawn.
 type extractor struct {
@@ -149,6 +156,7 @@ func (e *extractor) run(content []byte, resources reader.Dict, g state, depth in
 	// 2 166 MB where reading them one by one costs 935 MB.
 	scan := reader.NewContentScanner(content)
 	var stack []state
+	ignored := 0 // q operators past maxSaveDepth, whose Q is ignored too
 	for {
 		op, more := scan.Next()
 		if !more || e.err != nil {
@@ -170,9 +178,17 @@ func (e *extractor) run(content []byte, resources reader.Dict, g state, depth in
 		e.op, e.depth = Span{From: op.Start, To: op.End}, depth
 		switch op.Operator {
 		case "q":
-			stack = append(stack, g)
+			// A q past the ceiling is ignored, and so is the Q that closes it, so
+			// the pairs after it still match (the same rule as the renderer).
+			if len(stack) >= maxSaveDepth {
+				ignored++
+			} else {
+				stack = append(stack, g)
+			}
 		case "Q":
-			if len(stack) > 0 {
+			if ignored > 0 {
+				ignored--
+			} else if len(stack) > 0 {
 				g = stack[len(stack)-1]
 				stack = stack[:len(stack)-1]
 			}
