@@ -136,6 +136,52 @@ func TestARefusedResourcesLoadEndsTheWalkWithErrTooLarge(t *testing.T) {
 	}
 }
 
+// A refused /Resources ends the walk before the content is run: nothing is
+// gathered, so no run drawn without its fonts comes back beside the error.
+func TestARefusedResourcesLoadRunsNoContent(t *testing.T) {
+	d, err := reader.Open(r20ObjStmFile(12<<20, true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, err := walkContext(nil, d, 1, false)
+	if !errors.Is(err, ErrTooLarge) {
+		t.Fatalf("err = %v, want ErrTooLarge", err)
+	}
+	if len(e.runs) != 0 {
+		t.Errorf("%d runs gathered after the resources were refused", len(e.runs))
+	}
+}
+
+// With no CropBox the visible area is the MediaBox, wherever its corner is.
+func TestThePageBoxFallsBackToTheMediaBox(t *testing.T) {
+	w := reader.NewWriter("1.7")
+	pagesRef := w.Reserve()
+	page := reader.Dict{
+		"Type": reader.Name("Page"), "Parent": pagesRef,
+		"MediaBox":  reader.Array{reader.Integer(10), reader.Integer(20), reader.Integer(210), reader.Integer(220)},
+		"Contents":  w.Add(&reader.Stream{Dict: reader.Dict{}, Raw: []byte("BT /F1 10 Tf 30 100 Td (a) Tj ET")}),
+		"Resources": reader.Dict{"Font": reader.Dict{"F1": w.Add(simpleFont(w))}},
+	}
+	w.Put(pagesRef, reader.Dict{"Type": reader.Name("Pages"),
+		"Kids": reader.Array{w.Add(page)}, "Count": reader.Integer(1)})
+	root := w.Add(reader.Dict{"Type": reader.Name("Catalog"), "Pages": pagesRef})
+	out, err := w.Finish(reader.Dict{"Root": root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := reader.Open(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runs, err := Runs(d, 1)
+	if err != nil || len(runs) != 1 {
+		t.Fatalf("%d runs, %v", len(runs), err)
+	}
+	if runs[0].X != 20 || runs[0].Y != 80 {
+		t.Errorf("run at (%v, %v), want (20, 80)", runs[0].X, runs[0].Y)
+	}
+}
+
 // A caller's stricter Limit is not the document's account: the widths of a
 // CIDFont are read in full under it, and the run is as wide as without it.
 func TestACallerLimitAloneKeepsEveryWidthThroughExtract(t *testing.T) {
