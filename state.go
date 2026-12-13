@@ -74,8 +74,8 @@ type state struct {
 // initialState is the transform a page starts in, which for extraction is the
 // one that undoes the page's own box: text comes back in the page's
 // coordinates, counting up from the bottom left of what is visible.
-func initialState(d *reader.Document, page reader.Dict) state {
-	box := pageBox(d, page)
+func (e *extractor) initialState(page reader.Dict) state {
+	box := e.pageBox(page)
 	return state{
 		ctm:  matrix{1, 0, 0, 1, -box[0], -box[1]},
 		text: textState{scale: 1},
@@ -83,9 +83,9 @@ func initialState(d *reader.Document, page reader.Dict) state {
 }
 
 // pageBox is the area of the page that is visible.
-func pageBox(d *reader.Document, page reader.Dict) [4]float64 {
+func (e *extractor) pageBox(page reader.Dict) [4]float64 {
 	for _, key := range []reader.Name{"CropBox", "MediaBox"} {
-		if b, ok := rectangle(d, page.Get(key)); ok {
+		if b, ok := e.rectangle(page.Get(key)); ok {
 			return b
 		}
 	}
@@ -93,14 +93,14 @@ func pageBox(d *reader.Document, page reader.Dict) [4]float64 {
 }
 
 // rectangle reads a PDF rectangle, put the right way round.
-func rectangle(d *reader.Document, o reader.Object) ([4]float64, bool) {
+func (e *extractor) rectangle(o reader.Object) ([4]float64, bool) {
 	var out [4]float64
-	arr, ok := reader.ToArray(resolve(d, o))
+	arr, ok := reader.ToArray(e.resolve(o))
 	if !ok || len(arr) < 4 {
 		return out, false
 	}
 	for i := 0; i < 4; i++ {
-		v, ok := reader.ToFloat(resolve(d, arr[i]))
+		v, ok := reader.ToFloat(e.resolve(arr[i]))
 		if !ok {
 			return out, false
 		}
@@ -113,13 +113,6 @@ func rectangle(d *reader.Document, o reader.Object) ([4]float64, bool) {
 		out[1], out[3] = out[3], out[1]
 	}
 	return out, true
-}
-
-// resolve follows an indirect reference. A document that opened cannot fail to
-// resolve one.
-func resolve(d *reader.Document, o reader.Object) reader.Object {
-	out, _ := d.Resolve(o)
-	return out
 }
 
 // numbers reads the operands that are numbers.

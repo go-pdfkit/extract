@@ -24,14 +24,15 @@ import (
 // It returns the size of the decoded program it read, which is what the font
 // holds on top of its dictionary.
 func attachProgram(f *pdffont.Font) int64 {
-	if f.Kind() == pdffont.Composite {
-		return 0
-	}
 	key, data, ok := f.Program()
 	if !ok {
 		return 0
 	}
 	held := int64(len(data))
+	if f.Kind() == pdffont.Composite {
+		// Held but not parsed: the bytes are on the account all the same.
+		return held
+	}
 	program, err := readProgram(key, data)
 	if err != nil {
 		return held
