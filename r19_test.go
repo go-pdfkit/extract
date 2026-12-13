@@ -2,14 +2,13 @@ package extract
 
 import (
 	"bytes"
-	"os"
-	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/go-pdfkit/reader"
+	"github.com/go-pdfkit/reader/budgetcheck"
 )
 
 func r19TotalAlloc() uint64 {
@@ -44,8 +43,8 @@ func TestR19InlineImageTrialDecodeIsCharged(t *testing.T) {
 	before := r19TotalAlloc()
 	e, err := walkContext(nil, d, 1, false) //nolint:staticcheck // nil is documented
 	spent := r19TotalAlloc() - before
-	if err == nil && spent > uint64(maxBytes) {
-		t.Errorf("%d MiB decoded for %d bytes of content, walk charged %d bytes and succeeded", spent>>20, content, e.bytes)
+	if spent > uint64(maxBytes) {
+		t.Errorf("%d MiB decoded for %d bytes of content, walk charged %d bytes, err=%v", spent>>20, content, e.bytes, err)
 	}
 }
 
@@ -58,8 +57,8 @@ func TestR19InlineImageTrialDecodeSeesTheWalkBudget(t *testing.T) {
 	before := r19TotalAlloc()
 	_, err := Text(d, 1)
 	spent := r19TotalAlloc() - before
-	if err == nil && spent > 8<<20 {
-		t.Errorf("budget 1 MiB, %d MiB decoded, no refusal", spent>>20)
+	if spent > 8<<20 {
+		t.Errorf("budget 1 MiB, %d MiB decoded, err=%v", spent>>20, err)
 	}
 }
 
@@ -83,8 +82,8 @@ func TestR19InlineImagesAreHeldByTheDeliveryCeiling(t *testing.T) {
 		held += len(im.Data)
 	}
 	ceiling := 32*(content+64<<10) + 8<<20
-	if err == nil && held > ceiling {
-		t.Errorf("%d MiB held past a delivery ceiling of %d MiB", held>>20, ceiling>>20)
+	if held > ceiling {
+		t.Errorf("%d MiB held past a delivery ceiling of %d MiB, err=%v", held>>20, ceiling>>20, err)
 	}
 }
 
@@ -106,8 +105,8 @@ func TestR19InlineImageWithLengthIsHeldByTheDeliveryCeiling(t *testing.T) {
 		held += len(im.Data)
 	}
 	ceiling := 32*(c.Len()+64<<10) + 8<<20
-	if err == nil && held > ceiling {
-		t.Errorf("%d MiB held past a delivery ceiling of %d MiB", held>>20, ceiling>>20)
+	if held > ceiling {
+		t.Errorf("%d MiB held past a delivery ceiling of %d MiB, err=%v", held>>20, ceiling>>20, err)
 	}
 }
 
@@ -143,30 +142,15 @@ func TestR19FontRefusedByTheCeilingIsAnError(t *testing.T) {
 // functions: they are charged to nothing. Every decode goes through a Document
 // method, which is charged to the document's delivery ceiling.
 func TestNoPackageLevelDecodeIsCalled(t *testing.T) {
-	files, err := filepath.Glob("*.go")
-	if err != nil || len(files) == 0 {
-		t.Fatalf("no sources: %v", err)
+	// Every package of the module, subpackages included, and every identifier
+	// that resolves to one of those functions: a call, a function value, an
+	// aliased or dot import.
+	uses, checked, err := budgetcheck.Check(".")
+	if err != nil {
+		t.Fatal(err)
 	}
-	forbidden := []string{
-		"reader.Decode(", "reader.DecodeRecovering(", "reader.DecodeRecoveringBudget(",
-		"reader.DecodeBudgeted(", "reader.DecodeRecoveringLimit(", "reader.DecodeStream(",
-		"reader.DecodeStreamRecovering(", "reader.OperationsBudget(", "reader.NewContentScanner(",
-	}
-	checked := 0
-	for _, f := range files {
-		if strings.HasSuffix(f, "_test.go") {
-			continue
-		}
-		src, err := os.ReadFile(f)
-		if err != nil {
-			t.Fatal(err)
-		}
-		checked++
-		for _, bad := range forbidden {
-			if bytes.Contains(src, []byte(bad)) {
-				t.Errorf("%s calls %s: use the Document method, charged to the ceiling", f, bad)
-			}
-		}
+	for _, u := range uses {
+		t.Errorf("%s: use the Document method, charged to the ceiling", u)
 	}
 	if checked < 5 {
 		t.Fatalf("only %d sources checked", checked)
