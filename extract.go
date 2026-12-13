@@ -161,10 +161,9 @@ func walkContext(ctx context.Context, d *reader.Document, page int, wantPictures
 	content := dec.Data
 	e := &extractor{doc: d, fonts: map[int]*pdffont.Font{}, wantPictures: wantPictures, ctx: ctx}
 	p := e.page(page)
+	// A refusal met here has set e.err, which e.charge below answers by not
+	// running the content: the end of this function then returns it.
 	resources, _ := e.dict(p, "Resources")
-	if e.err != nil {
-		return e, e.err
-	}
 	// Every stream decoded for this walk, inside pdffont too, goes through the
 	// walk's account; the document's own budget is put back afterwards.
 	prev := d.DecodeBudget()
