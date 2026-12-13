@@ -1,10 +1,6 @@
 package extract
 
-import (
-	"errors"
-
-	"github.com/go-pdfkit/reader"
-)
+import "github.com/go-pdfkit/reader"
 
 // An Image is a picture the page places, and where it puts it.
 //
@@ -74,15 +70,15 @@ func (e *extractor) doXObject(g *state, operands []reader.Object, resources read
 	if !ok {
 		return
 	}
-	xobjects, ok := e.doc.GetDict(resources, "XObject")
+	xobjects, ok := e.dict(resources, "XObject")
 	if !ok {
 		return
 	}
-	stream, ok := reader.ToStream(resolve(e.doc, xobjects.Get(name)))
+	stream, ok := reader.ToStream(e.resolve(xobjects.Get(name)))
 	if !ok {
 		return
 	}
-	switch sub, _ := reader.ToName(resolve(e.doc, stream.Dict.Get("Subtype"))); sub {
+	switch sub, _ := reader.ToName(e.resolve(stream.Dict.Get("Subtype"))); sub {
 	case "Form":
 		e.doForm(g, stream, resources, depth)
 	case "Image":
@@ -117,9 +113,7 @@ func (e *extractor) decode(s *reader.Stream, dict reader.Dict, raw []byte) (data
 	dec := e.doc.DecodeStreamRecoveringLimit(s, limit)
 	e.pending = 0
 	if dec.Recovered {
-		if errors.Is(dec.Cause, reader.ErrOverBudget) {
-			e.err = ErrTooLarge
-		}
+		e.latch(dec.Cause)
 		return nil, "", false
 	}
 	return dec.Data, dec.Image, true
@@ -139,10 +133,10 @@ func (e *extractor) doForm(g *state, stream *reader.Stream, resources reader.Dic
 	}
 	defer e.release(held)
 	inner := *g
-	if m := floatArray(e.doc, stream.Dict.Get("Matrix")); len(m) >= 6 {
+	if m := e.floatArray(stream.Dict.Get("Matrix")); len(m) >= 6 {
 		inner.ctm = matrix{m[0], m[1], m[2], m[3], m[4], m[5]}.mul(g.ctm)
 	}
-	own, ok := e.doc.GetDict(stream.Dict, "Resources")
+	own, ok := e.dict(stream.Dict, "Resources")
 	if !ok {
 		own = resources
 	}
@@ -164,8 +158,8 @@ func (e *extractor) noteImage(g *state, name string, s *reader.Stream, dict read
 	minX, minY, maxX, maxY := unitSquareBox(g.ctm)
 	img := Image{
 		Name:        name,
-		Width:       int(intOf(resolve(e.doc, dict.Get("Width")), 0)),
-		Height:      int(intOf(resolve(e.doc, dict.Get("Height")), 0)),
+		Width:       int(intOf(e.resolve(dict.Get("Width")), 0)),
+		Height:      int(intOf(e.resolve(dict.Get("Height")), 0)),
 		X:           minX,
 		Y:           minY,
 		DrawnWidth:  maxX - minX,
@@ -236,14 +230,14 @@ func intOf(o reader.Object, def int64) int64 {
 }
 
 // floatArray reads an array of numbers, or nothing.
-func floatArray(d *reader.Document, o reader.Object) []float64 {
-	arr, ok := reader.ToArray(resolve(d, o))
+func (e *extractor) floatArray(o reader.Object) []float64 {
+	arr, ok := reader.ToArray(e.resolve(o))
 	if !ok {
 		return nil
 	}
 	out := make([]float64, 0, len(arr))
-	for _, e := range arr {
-		v, ok := reader.ToFloat(resolve(d, e))
+	for _, item := range arr {
+		v, ok := reader.ToFloat(e.resolve(item))
 		if !ok {
 			return nil
 		}

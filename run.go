@@ -276,10 +276,7 @@ func (e *extractor) run(content []byte, resources reader.Dict, g state, depth in
 	}
 	// A scan the budget or the ceiling refused ended early: the page is not read,
 	// and must not be reported as one that says less.
-	if err := scan.Err(); err != nil && e.err == nil &&
-		(errors.Is(err, reader.ErrOverBudget) || errors.Is(err, ErrTooLarge)) {
-		e.err = ErrTooLarge
-	}
+	e.latch(scan.Err())
 }
 
 // setFont reads the font a Tf operator names.
@@ -301,7 +298,7 @@ func (e *extractor) setFont(g *state, operands []reader.Object, n []float64, res
 // font reads a font out of the page's resources, remembering the ones already
 // read so that a page setting the same font a thousand times reads it once.
 func (e *extractor) font(name reader.Name, resources reader.Dict) *pdffont.Font {
-	fonts, ok := e.doc.GetDict(resources, "Font")
+	fonts, ok := e.dict(resources, "Font")
 	if !ok {
 		return nil
 	}
@@ -309,7 +306,7 @@ func (e *extractor) font(name reader.Name, resources reader.Dict) *pdffont.Font 
 		if f, seen := e.fonts[ref.Num]; seen {
 			return f
 		}
-		dict, ok := e.doc.GetDict(fonts, name)
+		dict, ok := e.dict(fonts, name)
 		if !ok {
 			return nil
 		}
@@ -317,7 +314,7 @@ func (e *extractor) font(name reader.Name, resources reader.Dict) *pdffont.Font 
 		e.fonts[ref.Num] = f
 		return f
 	}
-	dict, ok := e.doc.GetDict(fonts, name)
+	dict, ok := e.dict(fonts, name)
 	if !ok {
 		return nil
 	}
@@ -347,9 +344,7 @@ func (e *extractor) readFont(dict reader.Dict) *pdffont.Font {
 	// A stream the delivery ceiling refused never reaches the walk's hook, and
 	// pdffont keeps the refusal: the font read without its map would answer, and
 	// answer wrongly.
-	if err := f.Err(); err != nil && e.err == nil {
-		e.err = ErrTooLarge
-	}
+	e.latch(f.Err())
 	if e.err != nil {
 		return nil
 	}
