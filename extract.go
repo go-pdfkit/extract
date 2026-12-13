@@ -165,7 +165,12 @@ func walkContext(ctx context.Context, d *reader.Document, page int, wantPictures
 	// Every stream decoded for this walk, inside pdffont too, goes through the
 	// walk's account; the document's own budget is put back afterwards.
 	prev := d.DecodeBudget()
-	d.SetDecodeBudget(reader.DecodeBudget{Limit: maxBytes + 1, Charge: e.chargeDecode})
+	// The caller's own per-filter limit holds when it is the stricter one.
+	walk := reader.DecodeBudget{Limit: maxBytes + 1, Charge: e.chargeDecode}
+	if prev.Limit >= 1 && prev.Limit < walk.Limit {
+		walk.Limit = prev.Limit
+	}
+	d.SetDecodeBudget(walk)
 	defer d.SetDecodeBudget(prev)
 	// The decoded content is held for the whole walk.
 	if e.charge(int64(len(content))) {
