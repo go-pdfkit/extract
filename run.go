@@ -24,9 +24,12 @@ const maxSaveDepth = 256
 // An extractor walks a content stream keeping just enough state to say where
 // each piece of text was drawn.
 type extractor struct {
-	doc   *reader.Document
-	runs  []Run
-	fonts map[int]*pdffont.Font
+	doc  *reader.Document
+	runs []Run
+	// pending is what the decode in flight has produced so far, reserved
+	// against the walk's budget before its keeper has charged it.
+	pending int64
+	fonts   map[int]*pdffont.Font
 	// directFonts caches the fonts written into the resources, by the identity
 	// of their dictionary.
 	directFonts map[uintptr]*pdffont.Font
@@ -112,12 +115,15 @@ func (e *extractor) charge(n int64) bool {
 // chargeDecode is the reader's charge hook for every stream the walk decodes,
 // including those decoded inside pdffont, which no call site here can see. It
 // refuses a growth that does not fit in what the walk has left, and ends the
-// walk with ErrTooLarge. It does not reserve: the keeper of the bytes does.
+// walk with ErrTooLarge. It reserves: what the decode in flight has produced so
+// far is summed in e.pending (cleared when that decode is over and its keeper
+// has charged what it kept), so a stream that is decoded in many small steps
+// cannot hold up to the whole budget on top of what the walk already holds.
 func (e *extractor) chargeDecode(n int64) error {
 	if e.err != nil {
 		return ErrTooLarge
 	}
-	if n > maxBytes-e.bytes {
+	if e.pending += n; e.pending > maxBytes-e.bytes {
 		e.err = ErrTooLarge
 		return ErrTooLarge
 	}
@@ -154,10 +160,15 @@ func (e *extractor) run(content []byte, resources reader.Dict, g state, depth in
 	// pages are not always small. One arXiv figure holds a single page of
 	// 84.8 MB of content stream and 4 579 973 operations: holding them cost
 	// 2 166 MB where reading them one by one costs 935 MB.
-	scan := reader.NewContentScanner(content)
+	//
+	// The scanner is the document's: its trial decodes of the inline images that
+	// carry no /L are charged to the walk's budget and to the delivery ceiling.
+	// The unbound constructor decoded them under a default of its own, off both.
+	scan := e.doc.ContentScanner(content)
 	var stack []state
 	ignored := 0 // q operators past maxSaveDepth, whose Q is ignored too
 	for {
+		e.pending = 0
 		op, more := scan.Next()
 		if !more || e.err != nil {
 			break
@@ -263,6 +274,12 @@ func (e *extractor) run(content []byte, resources reader.Dict, g state, depth in
 			e.inlineImage(&g, op.Image)
 		}
 	}
+	// A scan the budget or the ceiling refused ended early: the page is not read,
+	// and must not be reported as one that says less.
+	if err := scan.Err(); err != nil && e.err == nil &&
+		(errors.Is(err, reader.ErrOverBudget) || errors.Is(err, ErrTooLarge)) {
+		e.err = ErrTooLarge
+	}
 }
 
 // setFont reads the font a Tf operator names.
@@ -323,11 +340,20 @@ func (e *extractor) font(name reader.Name, resources reader.Dict) *pdffont.Font 
 // named by reference is read once and charged once; one written into the
 // resources is read at every Tf, and charged at every one.
 func (e *extractor) readFont(dict reader.Dict) *pdffont.Font {
+	e.pending = 0
 	f := pdffont.Read(e.doc, dict)
+	prog := attachProgram(f)
+	e.pending = 0
+	// A stream the delivery ceiling refused never reaches the walk's hook, and
+	// pdffont keeps the refusal: the font read without its map would answer, and
+	// answer wrongly.
+	if err := f.Err(); err != nil && e.err == nil {
+		e.err = ErrTooLarge
+	}
 	if e.err != nil {
 		return nil
 	}
-	e.charge(fontBytes + f.HeldBytes() + attachProgram(f))
+	e.charge(fontBytes + f.HeldBytes() + prog)
 	return f
 }
 

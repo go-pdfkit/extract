@@ -107,12 +107,15 @@ func (e *extractor) decode(s *reader.Stream, dict reader.Dict, raw []byte) (data
 	// passes and one byte over it is seen. charge keeps e.bytes within
 	// maxBytes, so this is at least one.
 	limit := maxBytes - e.bytes + 1
-	var dec reader.Decoded
-	if s != nil {
-		dec = e.doc.DecodeStreamRecoveringLimit(s, limit)
-	} else {
-		dec = reader.DecodeRecoveringBudget(dict, raw, e.doc.Resolver(), reader.DecodeBudget{Limit: limit, Charge: e.chargeDecode})
+	if s == nil {
+		// An inline image has no object of its own; it is decoded through the
+		// document all the same, so that its filters are charged to the walk
+		// and to the delivery ceiling.
+		s = &reader.Stream{Dict: dict, Raw: raw}
 	}
+	e.pending = 0
+	dec := e.doc.DecodeStreamRecoveringLimit(s, limit)
+	e.pending = 0
 	if dec.Recovered {
 		if errors.Is(dec.Cause, reader.ErrOverBudget) {
 			e.err = ErrTooLarge
