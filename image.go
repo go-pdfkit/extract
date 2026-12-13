@@ -86,7 +86,7 @@ func (e *extractor) doXObject(g *state, operands []reader.Object, resources read
 	case "Form":
 		e.doForm(g, stream, resources, depth)
 	case "Image":
-		e.noteImage(g, string(name), stream.Dict, stream.Raw, false)
+		e.noteImage(g, string(name), stream, stream.Dict, stream.Raw, false)
 	}
 }
 
@@ -96,12 +96,23 @@ func (e *extractor) doXObject(g *state, operands []reader.Object, resources read
 // is held in full before the budget looks at it. A stream that passes what is
 // left ends the walk with ErrTooLarge, as the charge of one that was held would
 // have; any other failure is the caller's to treat as it always has.
-func (e *extractor) decode(dict reader.Dict, raw []byte) (data []byte, filter reader.Name, ok bool) {
+//
+// A stream of the document (s not nil) is decoded through the document, so that
+// the reader's delivery ceiling charges every delivery of it: a form drawn
+// thirty-two times is delivered thirty-two times, and each is on the account,
+// where the walk's own charge is given back after each. An inline image's data
+// is part of the content already delivered, and has no stream (s is nil).
+func (e *extractor) decode(s *reader.Stream, dict reader.Dict, raw []byte) (data []byte, filter reader.Name, ok bool) {
 	// One byte more than is left, so that a stream of exactly what is left
 	// passes and one byte over it is seen. charge keeps e.bytes within
 	// maxBytes, so this is at least one.
 	limit := maxBytes - e.bytes + 1
-	dec := reader.DecodeRecoveringBudget(dict, raw, e.doc.Resolver(), reader.DecodeBudget{Limit: limit, Charge: e.chargeDecode})
+	var dec reader.Decoded
+	if s != nil {
+		dec = e.doc.DecodeStreamRecoveringLimit(s, limit)
+	} else {
+		dec = reader.DecodeRecoveringBudget(dict, raw, e.doc.Resolver(), reader.DecodeBudget{Limit: limit, Charge: e.chargeDecode})
+	}
 	if dec.Recovered {
 		if errors.Is(dec.Cause, reader.ErrOverBudget) {
 			e.err = ErrTooLarge
@@ -114,7 +125,7 @@ func (e *extractor) decode(dict reader.Dict, raw []byte) (data []byte, filter re
 // doForm walks into a form, which is a piece of a page held apart and drawn
 // where the page says.
 func (e *extractor) doForm(g *state, stream *reader.Stream, resources reader.Dict, depth int) {
-	data, img, ok := e.decode(stream.Dict, stream.Raw)
+	data, img, ok := e.decode(stream, stream.Dict, stream.Raw)
 	if !ok || img != "" {
 		return
 	}
@@ -140,13 +151,13 @@ func (e *extractor) inlineImage(g *state, im *reader.InlineImage) {
 	if im == nil {
 		return
 	}
-	e.noteImage(g, "", im.Expanded(), im.Raw, true)
+	e.noteImage(g, "", nil, im.Expanded(), im.Raw, true)
 }
 
 // noteImage works out where a picture lands and records it. A picture occupies
 // the unit square of the transform in force, so its corners are where that
 // square's are.
-func (e *extractor) noteImage(g *state, name string, dict reader.Dict, raw []byte, inline bool) {
+func (e *extractor) noteImage(g *state, name string, s *reader.Stream, dict reader.Dict, raw []byte, inline bool) {
 	minX, minY, maxX, maxY := unitSquareBox(g.ctm)
 	img := Image{
 		Name:        name,
@@ -164,7 +175,7 @@ func (e *extractor) noteImage(g *state, name string, dict reader.Dict, raw []byt
 	// picture's filters to hand it nothing is the most expensive thing a page
 	// can be made to do.
 	if e.wantPictures {
-		if data, filter, ok := e.decode(dict, raw); ok {
+		if data, filter, ok := e.decode(s, dict, raw); ok {
 			img.Data, img.Filter = data, filter
 			// Only decoded data is new memory; the raw bytes belong to the document.
 			if !e.charge(int64(len(data))) {
