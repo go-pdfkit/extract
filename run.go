@@ -3,6 +3,7 @@ package extract
 import (
 	"context"
 	"errors"
+	"reflect"
 	"strings"
 
 	"github.com/go-pdfkit/pdffont"
@@ -13,12 +14,25 @@ import (
 // to be drawing itself.
 const maxFormDepth = 12
 
+// maxSaveDepth is how many q operators may be open at once in one content
+// stream: the renderer's own ceiling (render.maxSaveDepth), for the same reason.
+// The saved states are about 700 bytes each, and 4 million of them (a 17 KB
+// file) took 2.8 GiB. Annex C of ISO 32000 gives a figure this package did not
+// open; 256 is above any nesting a producer writes (a few tens at most).
+const maxSaveDepth = 256
+
 // An extractor walks a content stream keeping just enough state to say where
 // each piece of text was drawn.
 type extractor struct {
-	doc   *reader.Document
-	runs  []Run
-	fonts map[int]*pdffont.Font
+	doc  *reader.Document
+	runs []Run
+	// pending is what the decode in flight has produced so far, reserved
+	// against the walk's budget before its keeper has charged it.
+	pending int64
+	fonts   map[int]*pdffont.Font
+	// directFonts caches the fonts written into the resources, by the identity
+	// of their dictionary.
+	directFonts map[uintptr]*pdffont.Font
 	// tm is where the next glyph goes and tlm where the line began; both
 	// belong to the page rather than to the graphics state.
 	tm, tlm matrix
@@ -98,6 +112,24 @@ func (e *extractor) charge(n int64) bool {
 	return true
 }
 
+// chargeDecode is the reader's charge hook for every stream the walk decodes,
+// including those decoded inside pdffont, which no call site here can see. It
+// refuses a growth that does not fit in what the walk has left, and ends the
+// walk with ErrTooLarge. It reserves: what the decode in flight has produced so
+// far is summed in e.pending (cleared when that decode is over and its keeper
+// has charged what it kept), so a stream that is decoded in many small steps
+// cannot hold up to the whole budget on top of what the walk already holds.
+func (e *extractor) chargeDecode(n int64) error {
+	if e.err != nil {
+		return ErrTooLarge
+	}
+	if e.pending += n; e.pending > maxBytes-e.bytes {
+		e.err = ErrTooLarge
+		return ErrTooLarge
+	}
+	return nil
+}
+
 // release gives back what a form held once it has been walked.
 func (e *extractor) release(n int64) { e.bytes -= n }
 
@@ -128,9 +160,15 @@ func (e *extractor) run(content []byte, resources reader.Dict, g state, depth in
 	// pages are not always small. One arXiv figure holds a single page of
 	// 84.8 MB of content stream and 4 579 973 operations: holding them cost
 	// 2 166 MB where reading them one by one costs 935 MB.
-	scan := reader.NewContentScanner(content)
+	//
+	// The scanner is the document's: its trial decodes of the inline images that
+	// carry no /L are charged to the walk's budget and to the delivery ceiling.
+	// The unbound constructor decoded them under a default of its own, off both.
+	scan := e.doc.ContentScanner(content)
 	var stack []state
+	ignored := 0 // q operators past maxSaveDepth, whose Q is ignored too
 	for {
+		e.pending = 0
 		op, more := scan.Next()
 		if !more || e.err != nil {
 			break
@@ -151,9 +189,17 @@ func (e *extractor) run(content []byte, resources reader.Dict, g state, depth in
 		e.op, e.depth = Span{From: op.Start, To: op.End}, depth
 		switch op.Operator {
 		case "q":
-			stack = append(stack, g)
+			// A q past the ceiling is ignored, and so is the Q that closes it, so
+			// the pairs after it still match (the same rule as the renderer).
+			if len(stack) >= maxSaveDepth {
+				ignored++
+			} else {
+				stack = append(stack, g)
+			}
 		case "Q":
-			if len(stack) > 0 {
+			if ignored > 0 {
+				ignored--
+			} else if len(stack) > 0 {
 				g = stack[len(stack)-1]
 				stack = stack[:len(stack)-1]
 			}
@@ -228,6 +274,9 @@ func (e *extractor) run(content []byte, resources reader.Dict, g state, depth in
 			e.inlineImage(&g, op.Image)
 		}
 	}
+	// A scan the budget or the ceiling refused ended early: the page is not read,
+	// and must not be reported as one that says less.
+	e.latch(scan.Err())
 }
 
 // setFont reads the font a Tf operator names.
@@ -249,7 +298,7 @@ func (e *extractor) setFont(g *state, operands []reader.Object, n []float64, res
 // font reads a font out of the page's resources, remembering the ones already
 // read so that a page setting the same font a thousand times reads it once.
 func (e *extractor) font(name reader.Name, resources reader.Dict) *pdffont.Font {
-	fonts, ok := e.doc.GetDict(resources, "Font")
+	fonts, ok := e.dict(resources, "Font")
 	if !ok {
 		return nil
 	}
@@ -257,7 +306,7 @@ func (e *extractor) font(name reader.Name, resources reader.Dict) *pdffont.Font 
 		if f, seen := e.fonts[ref.Num]; seen {
 			return f
 		}
-		dict, ok := e.doc.GetDict(fonts, name)
+		dict, ok := e.dict(fonts, name)
 		if !ok {
 			return nil
 		}
@@ -265,19 +314,41 @@ func (e *extractor) font(name reader.Name, resources reader.Dict) *pdffont.Font 
 		e.fonts[ref.Num] = f
 		return f
 	}
-	dict, ok := e.doc.GetDict(fonts, name)
+	dict, ok := e.dict(fonts, name)
 	if !ok {
 		return nil
 	}
-	return e.readFont(dict)
+	// A font written in place has no object number to cache it by, and was read
+	// again at every Tf, each read decoding its streams with no time check. The
+	// dictionary is a map the resources hold, so its identity is the key.
+	key := reflect.ValueOf(dict).Pointer()
+	if f, seen := e.directFonts[key]; seen {
+		return f
+	}
+	f := e.readFont(dict)
+	if e.directFonts == nil {
+		e.directFonts = map[uintptr]*pdffont.Font{}
+	}
+	e.directFonts[key] = f
+	return f
 }
 
 // readFont reads a font and its program, and charges what it holds. A font
 // named by reference is read once and charged once; one written into the
 // resources is read at every Tf, and charged at every one.
 func (e *extractor) readFont(dict reader.Dict) *pdffont.Font {
+	e.pending = 0
 	f := pdffont.Read(e.doc, dict)
-	e.charge(fontBytes + attachProgram(f))
+	prog := attachProgram(f)
+	e.pending = 0
+	// A stream the delivery ceiling refused never reaches the walk's hook, and
+	// pdffont keeps the refusal: the font read without its map would answer, and
+	// answer wrongly.
+	e.latch(f.Err())
+	if e.err != nil {
+		return nil
+	}
+	e.charge(fontBytes + f.HeldBytes() + prog)
 	return f
 }
 

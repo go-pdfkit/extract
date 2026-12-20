@@ -1,11 +1,6 @@
 package extract
 
-import (
-	"strconv"
-	"strings"
-
-	"github.com/go-pdfkit/reader"
-)
+import "github.com/go-pdfkit/reader"
 
 // An Image is a picture the page places, and where it puts it.
 //
@@ -75,19 +70,19 @@ func (e *extractor) doXObject(g *state, operands []reader.Object, resources read
 	if !ok {
 		return
 	}
-	xobjects, ok := e.doc.GetDict(resources, "XObject")
+	xobjects, ok := e.dict(resources, "XObject")
 	if !ok {
 		return
 	}
-	stream, ok := reader.ToStream(resolve(e.doc, xobjects.Get(name)))
+	stream, ok := reader.ToStream(e.resolve(xobjects.Get(name)))
 	if !ok {
 		return
 	}
-	switch sub, _ := reader.ToName(resolve(e.doc, stream.Dict.Get("Subtype"))); sub {
+	switch sub, _ := reader.ToName(e.resolve(stream.Dict.Get("Subtype"))); sub {
 	case "Form":
 		e.doForm(g, stream, resources, depth)
 	case "Image":
-		e.noteImage(g, string(name), stream.Dict, stream.Raw, false)
+		e.noteImage(g, string(name), stream, stream.Dict, stream.Raw, false)
 	}
 }
 
@@ -97,16 +92,28 @@ func (e *extractor) doXObject(g *state, operands []reader.Object, resources read
 // is held in full before the budget looks at it. A stream that passes what is
 // left ends the walk with ErrTooLarge, as the charge of one that was held would
 // have; any other failure is the caller's to treat as it always has.
-func (e *extractor) decode(dict reader.Dict, raw []byte) (data []byte, filter reader.Name, ok bool) {
+//
+// A stream of the document (s not nil) is decoded through the document, so that
+// the reader's delivery ceiling charges every delivery of it: a form drawn
+// thirty-two times is delivered thirty-two times, and each is on the account,
+// where the walk's own charge is given back after each. An inline image's data
+// is part of the content already delivered, and has no stream (s is nil).
+func (e *extractor) decode(s *reader.Stream, dict reader.Dict, raw []byte) (data []byte, filter reader.Name, ok bool) {
 	// One byte more than is left, so that a stream of exactly what is left
 	// passes and one byte over it is seen. charge keeps e.bytes within
 	// maxBytes, so this is at least one.
 	limit := maxBytes - e.bytes + 1
-	dec := reader.DecodeRecoveringLimit(dict, raw, e.doc.Resolver(), limit)
+	if s == nil {
+		// An inline image has no object of its own; it is decoded through the
+		// document all the same, so that its filters are charged to the walk
+		// and to the delivery ceiling.
+		s = &reader.Stream{Dict: dict, Raw: raw}
+	}
+	e.pending = 0
+	dec := e.doc.DecodeStreamRecoveringLimit(s, limit)
+	e.pending = 0
 	if dec.Recovered {
-		if dec.Cause != nil && strings.Contains(dec.Cause.Error(), "exceeds "+strconv.FormatInt(limit, 10)+" bytes") {
-			e.err = ErrTooLarge
-		}
+		e.latch(dec.Cause)
 		return nil, "", false
 	}
 	return dec.Data, dec.Image, true
@@ -115,7 +122,7 @@ func (e *extractor) decode(dict reader.Dict, raw []byte) (data []byte, filter re
 // doForm walks into a form, which is a piece of a page held apart and drawn
 // where the page says.
 func (e *extractor) doForm(g *state, stream *reader.Stream, resources reader.Dict, depth int) {
-	data, img, ok := e.decode(stream.Dict, stream.Raw)
+	data, img, ok := e.decode(stream, stream.Dict, stream.Raw)
 	if !ok || img != "" {
 		return
 	}
@@ -126,10 +133,10 @@ func (e *extractor) doForm(g *state, stream *reader.Stream, resources reader.Dic
 	}
 	defer e.release(held)
 	inner := *g
-	if m := floatArray(e.doc, stream.Dict.Get("Matrix")); len(m) >= 6 {
+	if m := e.floatArray(stream.Dict.Get("Matrix")); len(m) >= 6 {
 		inner.ctm = matrix{m[0], m[1], m[2], m[3], m[4], m[5]}.mul(g.ctm)
 	}
-	own, ok := e.doc.GetDict(stream.Dict, "Resources")
+	own, ok := e.dict(stream.Dict, "Resources")
 	if !ok {
 		own = resources
 	}
@@ -141,18 +148,18 @@ func (e *extractor) inlineImage(g *state, im *reader.InlineImage) {
 	if im == nil {
 		return
 	}
-	e.noteImage(g, "", im.Expanded(), im.Raw, true)
+	e.noteImage(g, "", nil, im.Expanded(), im.Raw, true)
 }
 
 // noteImage works out where a picture lands and records it. A picture occupies
 // the unit square of the transform in force, so its corners are where that
 // square's are.
-func (e *extractor) noteImage(g *state, name string, dict reader.Dict, raw []byte, inline bool) {
+func (e *extractor) noteImage(g *state, name string, s *reader.Stream, dict reader.Dict, raw []byte, inline bool) {
 	minX, minY, maxX, maxY := unitSquareBox(g.ctm)
 	img := Image{
 		Name:        name,
-		Width:       int(intOf(resolve(e.doc, dict.Get("Width")), 0)),
-		Height:      int(intOf(resolve(e.doc, dict.Get("Height")), 0)),
+		Width:       int(intOf(e.resolve(dict.Get("Width")), 0)),
+		Height:      int(intOf(e.resolve(dict.Get("Height")), 0)),
 		X:           minX,
 		Y:           minY,
 		DrawnWidth:  maxX - minX,
@@ -165,7 +172,7 @@ func (e *extractor) noteImage(g *state, name string, dict reader.Dict, raw []byt
 	// picture's filters to hand it nothing is the most expensive thing a page
 	// can be made to do.
 	if e.wantPictures {
-		if data, filter, ok := e.decode(dict, raw); ok {
+		if data, filter, ok := e.decode(s, dict, raw); ok {
 			img.Data, img.Filter = data, filter
 			// Only decoded data is new memory; the raw bytes belong to the document.
 			if !e.charge(int64(len(data))) {
@@ -223,14 +230,14 @@ func intOf(o reader.Object, def int64) int64 {
 }
 
 // floatArray reads an array of numbers, or nothing.
-func floatArray(d *reader.Document, o reader.Object) []float64 {
-	arr, ok := reader.ToArray(resolve(d, o))
+func (e *extractor) floatArray(o reader.Object) []float64 {
+	arr, ok := reader.ToArray(e.resolve(o))
 	if !ok {
 		return nil
 	}
 	out := make([]float64, 0, len(arr))
-	for _, e := range arr {
-		v, ok := reader.ToFloat(resolve(d, e))
+	for _, item := range arr {
+		v, ok := reader.ToFloat(e.resolve(item))
 		if !ok {
 			return nil
 		}

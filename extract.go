@@ -150,6 +150,7 @@ func walkContext(ctx context.Context, d *reader.Document, page int, wantPictures
 	// The reader's own ceiling is a gibibyte: the walk's budget is what it may
 	// hold, so the content is inflated to one byte past it, and a page that
 	// reaches that is refused by the charge below as ErrTooLarge, never held.
+	d.BeginOperation() // the delivery ceiling bounds this walk, not the life of the document
 	dec, err := d.PageContentDecodedLimit(page, maxBytes+1)
 	if err != nil {
 		return nil, err
@@ -158,12 +159,24 @@ func walkContext(ctx context.Context, d *reader.Document, page int, wantPictures
 		return nil, dec.Cause
 	}
 	content := dec.Data
-	p, _ := d.Page(page)
-	resources, _ := d.GetDict(p, "Resources")
 	e := &extractor{doc: d, fonts: map[int]*pdffont.Font{}, wantPictures: wantPictures, ctx: ctx}
+	p := e.page(page)
+	// A refusal met here has set e.err, which e.charge below answers by not
+	// running the content: the end of this function then returns it.
+	resources, _ := e.dict(p, "Resources")
+	// Every stream decoded for this walk, inside pdffont too, goes through the
+	// walk's account; the document's own budget is put back afterwards.
+	prev := d.DecodeBudget()
+	// The caller's own per-filter limit holds when it is the stricter one.
+	walk := reader.DecodeBudget{Limit: maxBytes + 1, Charge: e.chargeDecode}
+	if prev.Limit >= 1 && prev.Limit < walk.Limit {
+		walk.Limit = prev.Limit
+	}
+	d.SetDecodeBudget(walk)
+	defer d.SetDecodeBudget(prev)
 	// The decoded content is held for the whole walk.
 	if e.charge(int64(len(content))) {
-		e.run(content, resources, initialState(d, p), 0)
+		e.run(content, resources, e.initialState(p), 0)
 	}
 	if e.err != nil {
 		// What was gathered comes back with the error, for a test to measure; the
