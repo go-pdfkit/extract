@@ -30,13 +30,25 @@ type Glyph struct {
 	// the word spacing (Tw), all times the horizontal scaling (Tz). A TJ array
 	// moves the pen by -n/1000*size*scaling for a number n (ISO 32000-1
 	// 9.4.3), so n = -Advance*1000/(size*scaling) leaves the gap this code
-	// left.
+	// left. The size and the scaling are those of the text state (Tf and Tz),
+	// which a Run does not carry (Run.Size is in points of the page): a caller
+	// reads them from the stream it rewrites. When either is zero every Advance
+	// is Tc and Tw at most, and no TJ number can stand for it.
 	Advance float64
+	// Guessed says that Advance is not known to be what the document states for
+	// this code, so no text may be moved by it. It is set when a simple font
+	// lists no width for the code (one of the standard 14 written without
+	// /Widths, or a code outside them), and on every glyph of a composite font
+	// whose Encoding is not the name Identity-H: there the codes need not be two
+	// bytes, so Code may cut the string in the wrong places, a width is not
+	// looked up by the right CID, and vertical writing does not advance
+	// horizontally at all.
+	Guessed bool
 }
 
 // glyphBytes is what one Glyph is charged at, on top of the bytes of its Text:
-// two string words, two ints and a float64.
-const glyphBytes = 40
+// two string words, two ints, a float64 and a bool.
+const glyphBytes = 48
 
 // RunsWith is [RunsContext] with options. With the zero Options it returns
 // what RunsContext returns. The glyphs are charged against the same budget as

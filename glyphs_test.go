@@ -92,6 +92,63 @@ func TestGlyphsOfACompositeFont(t *testing.T) {
 	}
 }
 
+// Only Identity-H, the name and not an indirect reference to some other one, is
+// an encoding whose two-byte codes and horizontal advances are known.
+func TestGlyphsOfAnotherCompositeEncodingAreGuessed(t *testing.T) {
+	for _, tc := range []struct {
+		encoding string
+		guessed  bool
+	}{{"Identity-H", false}, {"Identity-V", true}, {"90ms-RKSJ-H", true}} {
+		d := pageWith(t, "BT /F2 10 Tf <00010002> Tj ET", func(w *reader.Writer, res reader.Dict) {
+			cid := w.Add(reader.Dict{"Type": reader.Name("Font"), "Subtype": reader.Name("CIDFontType2")})
+			res["Font"].(reader.Dict)["F2"] = w.Add(reader.Dict{
+				"Type": reader.Name("Font"), "Subtype": reader.Name("Type0"),
+				"Encoding": w.Add(reader.Name(tc.encoding)), "DescendantFonts": reader.Array{cid}})
+		})
+		for _, g := range glyphRuns(t, d)[0].Glyphs {
+			if g.Guessed != tc.guessed {
+				t.Errorf("%s: %+v", tc.encoding, g)
+			}
+		}
+	}
+}
+
+// A simple font that lists no width for a code has its advance guessed.
+func TestGlyphsWithoutAWidthAreGuessed(t *testing.T) {
+	d := pageWith(t, "BT /F2 10 Tf (AB) Tj ET", func(w *reader.Writer, res reader.Dict) {
+		f := simpleFont(w)
+		f["FirstChar"], f["LastChar"] = reader.Integer('A'), reader.Integer('A')
+		f["Widths"] = reader.Array{reader.Integer(700)}
+		res["Font"].(reader.Dict)["F2"] = w.Add(f)
+	})
+	g := glyphRuns(t, d)[0].Glyphs
+	if len(g) != 2 || g[0].Guessed || g[0].Advance != 7 || !g[1].Guessed {
+		t.Errorf("glyphs = %+v", g)
+	}
+}
+
+// A string that yields no run keeps no glyphs, so what they were charged is
+// given back: drawn any number of times, it costs what it costs without them.
+func TestGlyphsOfNoRunAreNotKeptOnTheBudget(t *testing.T) {
+	d := pageWith(t, "BT /F2 10 Tf "+strings.Repeat("(AAAA) Tj ", 100)+"ET", func(w *reader.Writer, res reader.Dict) {
+		f := simpleFont(w)
+		f["ToUnicode"] = w.Add(&reader.Stream{Dict: reader.Dict{}, Raw: []byte("beginbfchar <41> <0000> endbfchar")})
+		res["Font"].(reader.Dict)["F2"] = w.Add(f)
+	})
+	loweredBytes(t, 1<<30)
+	plain, err := walkContext(context.Background(), d, 1, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	with, err := walkWith(context.Background(), d, 1, false, Options{Glyphs: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(with.runs) != 0 || with.bytes != plain.bytes {
+		t.Errorf("%d runs, %d bytes with glyphs, %d without", len(with.runs), with.bytes, plain.bytes)
+	}
+}
+
 // Glyphs weigh what they weigh against the walk's budget: a page Runs reads can
 // be refused for its glyphs, before they are made or while their text is.
 func TestGlyphsAreChargedToTheByteBudget(t *testing.T) {

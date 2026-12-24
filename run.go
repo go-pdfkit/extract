@@ -93,7 +93,7 @@ var maxBytes int64 = 256 << 20
 // struct a run or an image is, and the tables a font read from a dictionary
 // holds beyond its embedded program.
 const (
-	runBytes   = 160 // a Run is about 120 bytes, and the slice holding it has room to grow
+	runBytes   = 160 // a Run is 136 bytes; the spare room of the slice holding it is not all counted
 	imageBytes = 256 // an Image is about 200 bytes with its matrix and name
 	fontBytes  = 4 << 10
 )
@@ -419,8 +419,13 @@ func (e *extractor) show(g *state, s []byte) {
 		glyphs = make([]Glyph, len(codes))
 	}
 	size := 1
+	identity := false
 	if f.Kind() == pdffont.Composite {
 		size = 2
+		if glyphs != nil {
+			name, _ := reader.ToName(e.resolve(f.Dict().Get("Encoding")))
+			identity = name == "Identity-H"
+		}
 	}
 	for i, code := range codes {
 		said := ""
@@ -439,7 +444,11 @@ func (e *extractor) show(g *state, s []byte) {
 			if !e.charge(int64(len(said))) {
 				return
 			}
-			glyphs[i] = Glyph{Text: said, Code: Span{From: i * size, To: (i + 1) * size}, Advance: adv}
+			guessed := !identity
+			if size == 1 {
+				guessed = !f.HasWidth(code)
+			}
+			glyphs[i] = Glyph{Text: said, Code: Span{From: i * size, To: (i + 1) * size}, Advance: adv, Guessed: guessed}
 		}
 	}
 	e.advance(g, width)

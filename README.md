@@ -104,15 +104,24 @@ for _, g := range runs[0].Glyphs {
 	// g.Text     what the code says ("" when nothing says it)
 	// g.Code     its bytes in the decoded string: 1 per code, 2 in a composite font
 	// g.Advance  how far the pen moved, Tc, Tw and Tz included
+	// g.Guessed  true: do not move text by Advance (see below)
 }
 // runs[0].Part is which string of a TJ array drew the run, from 0.
 ```
 
 - `Advance` is in **text space**, not in points as `Run.Width` is. In a `TJ`
-  array, the number `-Advance*1000/(size*scaling)` leaves the same gap.
+  array, the number `-Advance*1000/(size*scaling)` leaves the same gap. The
+  size and the scaling are the text state's (`Tf`, `Tz`), which a `Run` does not
+  carry; when either is zero no such number exists.
+- `Guessed` is set where the advance is not known to be the document's: a simple
+  font that lists no width for the code (a standard font written without
+  `/Widths`), and a composite font whose `Encoding` is not `Identity-H` — there
+  `Code`, cut two bytes at a time, may be wrong too, and vertical writing is not
+  handled. A caller that moves text must refuse such a glyph.
 - `Code` indexes the **decoded** string, not the content stream, where the same
   bytes may be escaped or written in hexadecimal.
-- It is opt-in: `Runs` allocates as much as before. The glyphs are charged to
+- It is opt-in: `Runs` allocates as many times as before (each `Run` is 32 bytes
+  larger). The glyphs are charged to
   the walk's byte budget, so a page `Runs` reads can be refused with
   `ErrTooLarge` when its glyphs are asked for.
 - Since v0.13.0 a `Run` holds a slice, so two runs can no longer be compared
