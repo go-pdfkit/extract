@@ -43,6 +43,14 @@ type Glyph struct {
 	// bytes, so Code may cut the string in the wrong places, a width is not
 	// looked up by the right CID, and vertical writing does not advance
 	// horizontally at all.
+	//
+	// False is not a proof. Three cases are not seen and leave Guessed unset on
+	// a wrong Advance: a composite font whose /W is cut short (pdffont keeps
+	// 16384 ranges and bounds the list entries it reads, and says nothing when
+	// it stops); a font set by the /Font entry of an ExtGState through gs, which
+	// this package does not follow (the run keeps the font and size of the last
+	// Tf); and a font dictionary that is malformed (a bad /W entry, no
+	// DescendantFonts, /Widths longer than LastChar says).
 	Guessed bool
 }
 

@@ -118,6 +118,10 @@ for _, g := range runs[0].Glyphs {
   `/Widths`), and a composite font whose `Encoding` is not `Identity-H` — there
   `Code`, cut two bytes at a time, may be wrong too, and vertical writing is not
   handled. A caller that moves text must refuse such a glyph.
+- `Guessed` unset is not a proof. Not seen: a `/W` cut short by the font
+  reader's bounds (16384 ranges), a font set through `gs` by an ExtGState
+  `/Font` (not followed: the last `Tf` stands), and malformed font
+  dictionaries.
 - `Code` indexes the **decoded** string, not the content stream, where the same
   bytes may be escaped or written in hexadecimal.
 - It is opt-in: `Runs` allocates as many times as before (each `Run` is 32 bytes
