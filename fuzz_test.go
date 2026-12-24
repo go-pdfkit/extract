@@ -1,6 +1,7 @@
 package extract_test
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -65,6 +66,21 @@ func FuzzExtract(f *testing.F) {
 			runs, err := extract.Runs(d, i)
 			if err == nil {
 				extract.Assemble(runs)
+			}
+			// The glyphs of a run must say what the run says, and each must
+			// name its own bytes.
+			with, _ := extract.RunsWith(context.Background(), d, i, extract.Options{Glyphs: true})
+			for _, r := range with {
+				said, at := "", 0
+				for _, g := range r.Glyphs {
+					if g.Code.From != at || g.Code.To <= g.Code.From {
+						t.Fatalf("glyph spans %+v after byte %d", g.Code, at)
+					}
+					said, at = said+g.Text, g.Code.To
+				}
+				if said != r.Text {
+					t.Fatalf("glyphs say %q, the run %q", said, r.Text)
+				}
 			}
 			_, _ = extract.Text(d, i)
 			_, _ = extract.Images(d, i)

@@ -63,6 +63,12 @@ type Run struct {
 	// which is the shape ops.Doc.RecolourText already has: it counts the text
 	// it could not reach and says so.
 	InForm bool
+	// Glyphs is the run code by code, and Part which string of its operator
+	// drew it, counting from 0 the strings of a TJ array, those that made no
+	// run included. It is 0 for Tj, ' and ". Both are filled only by
+	// [RunsWith] with [Options.Glyphs], and are nil and 0 otherwise.
+	Glyphs []Glyph
+	Part   int
 }
 
 // A Span is a byte range in a content stream: From is the first byte of an
@@ -142,6 +148,11 @@ func walk(d *reader.Document, page int, wantPictures bool) (*extractor, error) {
 // that ran out of time is never reported as read: half a page of text would
 // look, to the caller, like a page that says less.
 func walkContext(ctx context.Context, d *reader.Document, page int, wantPictures bool) (*extractor, error) {
+	return walkWith(ctx, d, page, wantPictures, Options{})
+}
+
+// walkWith is walkContext with [RunsWith]'s options.
+func walkWith(ctx context.Context, d *reader.Document, page int, wantPictures bool, o Options) (*extractor, error) {
 	if ctx != nil {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -159,7 +170,7 @@ func walkContext(ctx context.Context, d *reader.Document, page int, wantPictures
 		return nil, dec.Cause
 	}
 	content := dec.Data
-	e := &extractor{doc: d, fonts: map[int]*pdffont.Font{}, wantPictures: wantPictures, ctx: ctx}
+	e := &extractor{doc: d, fonts: map[int]*pdffont.Font{}, wantPictures: wantPictures, wantGlyphs: o.Glyphs, ctx: ctx}
 	p := e.page(page)
 	// A refusal met here has set e.err, which e.charge below answers by not
 	// running the content: the end of this function then returns it.

@@ -40,6 +40,10 @@ type extractor struct {
 	// wantPictures says whether anybody is going to read Image.Data. When
 	// nobody is, the filters are left undone.
 	wantPictures bool
+	// wantGlyphs says whether the runs are to carry their glyphs, and part is
+	// which string of the operator being walked is being shown.
+	wantGlyphs bool
+	part       int
 	// op is where the operation being walked sits in the stream being walked,
 	// and depth how many forms deep that stream is. Both are set at the top of
 	// every iteration of the walk, which is also what restores them: a form
@@ -363,6 +367,7 @@ func (e *extractor) nextLine(g *state) {
 func (e *extractor) showOperands(g *state, operands []reader.Object) {
 	for _, o := range operands {
 		if s, ok := reader.ToString(o); ok {
+			e.part = 0
 			e.show(g, s)
 			return
 		}
@@ -372,6 +377,7 @@ func (e *extractor) showOperands(g *state, operands []reader.Object) {
 // showArray shows the pieces a TJ operator carries, moving the pen by the
 // numbers between them.
 func (e *extractor) showArray(g *state, operands []reader.Object) {
+	part := 0
 	for _, o := range operands {
 		arr, ok := reader.ToArray(o)
 		if !ok {
@@ -379,6 +385,8 @@ func (e *extractor) showArray(g *state, operands []reader.Object) {
 		}
 		for _, item := range arr {
 			if s, ok := reader.ToString(item); ok {
+				e.part = part
+				part++
 				e.show(g, s)
 				continue
 			}
@@ -400,9 +408,25 @@ func (e *extractor) show(g *state, s []byte) {
 	var text strings.Builder
 	unreadable := false
 	width := 0.0
-	for _, code := range f.Codes(s) {
+	codes := f.Codes(s)
+	// The glyphs are charged before they are made: a string is as long as its
+	// writer likes, and each of its codes weighs many times its own bytes.
+	var glyphs []Glyph
+	if e.wantGlyphs {
+		if !e.charge(glyphBytes * int64(len(codes))) {
+			return
+		}
+		glyphs = make([]Glyph, len(codes))
+	}
+	size := 1
+	if f.Kind() == pdffont.Composite {
+		size = 2
+	}
+	for i, code := range codes {
+		said := ""
 		if t, ok := f.Text(code); ok {
-			text.WriteString(pdffont.TrimText(t))
+			said = pdffont.TrimText(t)
+			text.WriteString(said)
 		} else {
 			unreadable = true
 		}
@@ -411,9 +435,16 @@ func (e *extractor) show(g *state, s []byte) {
 			adv += g.text.wordSpace * g.text.scale
 		}
 		width += adv
+		if glyphs != nil {
+			if !e.charge(int64(len(said))) {
+				return
+			}
+			glyphs[i] = Glyph{Text: said, Code: Span{From: i * size, To: (i + 1) * size}, Advance: adv}
+		}
 	}
 	e.advance(g, width)
 	if text.Len() == 0 && !unreadable {
+		e.release(glyphBytes * int64(len(glyphs))) // no run, so nothing keeps them
 		return
 	}
 	// How far a length in text space reaches on the page: the text matrix and
@@ -442,7 +473,13 @@ func (e *extractor) show(g *state, s []byte) {
 	if !e.charge(runBytes + int64(text.Len())) {
 		return
 	}
+	part := 0
+	if e.wantGlyphs {
+		part = e.part
+	}
 	e.runs = append(e.runs, Run{
+		Glyphs:     glyphs,
+		Part:       part,
 		Text:       text.String(),
 		X:          x,
 		Y:          y,

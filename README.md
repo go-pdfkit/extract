@@ -92,6 +92,32 @@ cut := content[:runs[1].Op.From] + content[runs[1].Op.To:]
 // the page still draws runs[0], in the same place, and no longer draws runs[1]
 ```
 
+## Glyph by glyph
+
+`RunsWith` with `Options{Glyphs: true}` also says what each code of a run is,
+where it sits in its string, and how far it moved the pen — what a caller needs
+to take part of a run out and leave the rest where it was:
+
+```go
+runs, _ := extract.RunsWith(ctx, doc, 1, extract.Options{Glyphs: true})
+for _, g := range runs[0].Glyphs {
+	// g.Text     what the code says ("" when nothing says it)
+	// g.Code     its bytes in the decoded string: 1 per code, 2 in a composite font
+	// g.Advance  how far the pen moved, Tc, Tw and Tz included
+}
+// runs[0].Part is which string of a TJ array drew the run, from 0.
+```
+
+- `Advance` is in **text space**, not in points as `Run.Width` is. In a `TJ`
+  array, the number `-Advance*1000/(size*scaling)` leaves the same gap.
+- `Code` indexes the **decoded** string, not the content stream, where the same
+  bytes may be escaped or written in hexadecimal.
+- It is opt-in: `Runs` allocates as much as before. The glyphs are charged to
+  the walk's byte budget, so a page `Runs` reads can be refused with
+  `ErrTooLarge` when its glyphs are asked for.
+- Since v0.13.0 a `Run` holds a slice, so two runs can no longer be compared
+  with `==`.
+
 ## Images
 
 A picture comes back as the file holds it, with the box it covers on the page.
