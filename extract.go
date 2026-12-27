@@ -66,8 +66,8 @@ type Run struct {
 	// it could not reach and says so.
 	InForm bool
 
-	// turned reports a Width that is negative although the pen moved right on
-	// the page: a negative size or horizontal scale, undone by the matrix.
+	// turned reports a matrix that turns the direction of text over: Width, the
+	// pen's movement in text space, then points the other way on the page.
 	turned bool
 	// mirrored reports a negative size or horizontal scale, not both: the run
 	// is drawn backwards from where it starts, in text space.
@@ -259,11 +259,12 @@ func (r Run) across() (left, right float64) {
 		// The glyphs are not behind X for that, so the ends are not swapped.
 		return r.X, r.X + r.Width
 	}
-	w := r.Width
+	// A mirrored run is the mirror image of that: it ends at X. The ends are
+	// not sorted either, for the same advances.
 	if r.turned {
-		w = -w
+		return r.X, r.X - r.Width
 	}
-	return min(r.X, r.X+w), max(r.X, r.X+w)
+	return r.X + r.Width, r.X
 }
 
 // tall is the size of a run as a length, which a negative Tf size still is.

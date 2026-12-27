@@ -56,6 +56,42 @@ func steppingBack(w *reader.Writer, res reader.Dict) {
 		"Widths": reader.Array{reader.Integer(500), reader.Integer(-250)}})
 }
 
+// A glyph that steps back is measured the same way on mirrored text: each of
+// these pages is seen from behind, and reads as it would from the front.
+func TestAGlyphThatStepsBackInMirroredText(t *testing.T) {
+	for _, c := range []struct{ name, content, want string }{
+		{"negative size, turned back by the matrix", "BT /S9 -10 Tf -1 0 0 1 20 100 Tm (a) Tj -8.4 0 Td (b) Tj -3 0 Td (a) Tj ET", "a b a"},
+		{"negative Tz, turned back by the matrix", "BT /S9 10 Tf -100 Tz -1 0 0 1 20 100 Tm (a) Tj -8.4 0 Td (b) Tj -3 0 Td (a) Tj ET", "a b a"},
+		{"negative size", "BT /S9 -10 Tf 100 100 Td (a) Tj -8.4 0 Td (b) Tj ET", "b a"},
+	} {
+		got, err := Text(pageWith(t, c.content, steppingBack), 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got != c.want {
+			t.Errorf("%s: %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+// A negative advance for code 32 is no column threshold, as before mirrored
+// text was measured; a mirrored run's advance is one.
+func TestTheColumnThresholdOfANegativeSpace(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		run  Run
+		want float64
+	}{
+		{"a font whose space steps back", Run{Size: 10, columnSpace: -5}, 2.5},
+		{"mirrored", Run{Size: -10, columnSpace: -5, mirrored: true}, 5},
+		{"mirrored, a space that steps back", Run{Size: -10, columnSpace: 5, mirrored: true}, 2.5},
+	} {
+		if got := minGap([]Run{c.run}, 1); got != c.want {
+			t.Errorf("%s: %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
 // The column threshold has the same sign to lose: below zero it fell back to
 // two points, and every word gap became a column.
 func TestColumnsAtANegativeSize(t *testing.T) {

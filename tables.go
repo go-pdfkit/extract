@@ -198,10 +198,16 @@ func tableLines(runs []Run) [][]Run {
 func minGap(runs []Run, spaces float64) float64 {
 	widths := make([]float64, 0, len(runs))
 	for _, r := range runs {
-		w := max(r.columnSpace, -r.columnSpace)
+		w := r.columnSpace
+		if r.mirrored {
+			w = -w
+		}
+		// An advance that steps back is no threshold.
+		w = max(w, 0)
 		if w == 0 {
-			// No advance for code 32, for want of a width or because the size
-			// or the horizontal scale is zero: a quarter of an em. Not the
+			// No advance for code 32, for want of a width, because it is
+			// negative or because the size or the horizontal scale is zero: a
+			// quarter of an em. Not the
 			// third of an em [Run.Space] takes for a silent font: that changed
 			// the tables found on 7 pages of 603 files (21 to 16), neither set
 			// verified.
