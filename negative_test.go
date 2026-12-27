@@ -2,6 +2,8 @@ package extract
 
 import (
 	"testing"
+
+	"github.com/go-pdfkit/reader"
 )
 
 // A negative size is how some producers write text under a matrix turned half
@@ -18,6 +20,7 @@ func TestTextAtANegativeSize(t *testing.T) {
 		// right on the page here (pdftotext follows the pen instead), but it is
 		// not broken apart.
 		"mirrored":             {"BT /S2 -10 Tf 100 100 Td (a) Tj -5 0 Td (b) Tj ET", "ba"},
+		"mirrored, uneven":     {"BT /S2 -10 Tf 100 100 Td (abab) Tj -20 0 Td (a) Tj ET", "aabab"},
 		"a negative Tz":        {"BT /S2 10 Tf -100 Tz -1 0 0 1 20 100 Tm (a) Tj -5 0 Td (b) Tj ET", "ab"},
 		"lines a little apart": {"BT /S2 -10 Tf -1 0 0 -1 20 100 Tm (a) Tj -5 2 Td (b) Tj ET", "ab"},
 	} {
@@ -31,6 +34,28 @@ func TestTextAtANegativeSize(t *testing.T) {
 	}
 }
 
+// A width can also be negative because the font gives a glyph a negative
+// advance. Nothing is mirrored then: the glyph is still drawn to the right of
+// where the pen stood, so the space before it is measured up to there.
+func TestASpaceBeforeAGlyphThatStepsBack(t *testing.T) {
+	const content = "BT /S9 10 Tf 20 100 Td (a) Tj 8.4 0 Td (b) Tj ET"
+	got, err := Text(pageWith(t, content, steppingBack), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "a b" {
+		t.Errorf("%q, want %q", got, "a b")
+	}
+}
+
+// steppingBack adds a font whose "b" moves the pen back by a quarter of an em.
+func steppingBack(w *reader.Writer, res reader.Dict) {
+	res["Font"].(reader.Dict)["S9"] = w.Add(reader.Dict{"Type": reader.Name("Font"), "Subtype": reader.Name("Type1"),
+		"BaseFont": reader.Name("Helvetica"), "Encoding": reader.Name("WinAnsiEncoding"),
+		"FirstChar": reader.Integer(97), "LastChar": reader.Integer(98),
+		"Widths": reader.Array{reader.Integer(500), reader.Integer(-250)}})
+}
+
 // The column threshold has the same sign to lose: below zero it fell back to
 // two points, and every word gap became a column.
 func TestColumnsAtANegativeSize(t *testing.T) {
@@ -40,6 +65,11 @@ func TestColumnsAtANegativeSize(t *testing.T) {
 	words := pageWith(t, row("150", "-12.5")+row("130", "-12.5"), spaceFonts)
 	if tables, err := Tables(words, 1); err != nil || len(tables) != 0 {
 		t.Errorf("word gaps: %+v, %v", tables, err)
+	}
+	// Rows six sizes apart are not one table.
+	apart := pageWith(t, row("150", "-60")+row("90", "-60"), spaceFonts)
+	if tables, err := Tables(apart, 1); err != nil || len(tables) != 0 {
+		t.Errorf("rows far apart: %+v, %v", tables, err)
 	}
 	// The line under them is drawn across the boundary, so it is not a row.
 	columns := pageWith(t, row("150", "-60")+row("130", "-60")+
