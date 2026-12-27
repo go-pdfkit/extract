@@ -65,6 +65,10 @@ type Run struct {
 	// which is the shape ops.Doc.RecolourText already has: it counts the text
 	// it could not reach and says so.
 	InForm bool
+
+	// turned reports a Width that is negative although the pen moved right on
+	// the page: a negative size or horizontal scale, undone by the matrix.
+	turned bool
 	// Glyphs is the run code by code, and Part which string of its operator
 	// drew it, counting from 0 the strings of a TJ array, those that made no
 	// run included. It is 0 for Tj, ' and ". Both are filled only by
@@ -243,11 +247,24 @@ func groupIntoLines(runs []Run) [][]Run {
 	return lines
 }
 
+// across is where a run lies from left to right. X and Width do not say it
+// alone: Width keeps the sign the pen moved with in text space.
+func (r Run) across() (left, right float64) {
+	w := r.Width
+	if r.turned {
+		w = -w
+	}
+	return min(r.X, r.X+w), max(r.X, r.X+w)
+}
+
+// tall is the size of a run as a length, which a negative Tf size still is.
+func (r Run) tall() float64 { return max(r.Size, -r.Size) }
+
 // sameLine reports whether two runs sit on the same baseline. A line is
 // allowed to wobble by a fraction of its own height, which is what a
 // superscript or a slightly different font does.
 func sameLine(a, b Run) bool {
-	tol := a.Size * 0.3
+	tol := a.tall() * 0.3
 	if tol <= 0 {
 		tol = 1
 	}
@@ -262,7 +279,9 @@ func joinLine(line []Run) string {
 	for i, r := range line {
 		if i > 0 {
 			prev := line[i-1]
-			gap := r.X - (prev.X + prev.Width)
+			left, _ := r.across()
+			_, right := prev.across()
+			gap := left - right
 			if wantsSpace(prev, r, gap) {
 				out.WriteByte(' ')
 			}
@@ -279,14 +298,15 @@ func wantsSpace(prev, next Run, gap float64) bool {
 	if strings.HasSuffix(prev.Text, " ") || strings.HasPrefix(next.Text, " ") {
 		return false
 	}
-	space := prev.Space
-	// A run from [Runs] has a positive Space unless its size, its horizontal
-	// scale or the page's scale is zero, or exactly one of the size and the
-	// horizontal scale is negative; a caller's own run may have none. A quarter
-	// of the size here, not the third a silent font gets, so that such runs
-	// break as before.
-	if space <= 0 {
-		space = prev.Size * 0.25
+	// Space has the sign of the size and the horizontal scale; its length is
+	// what a gap is compared with.
+	space := max(prev.Space, -prev.Space)
+	// A run from [Runs] has a Space unless its size, its horizontal scale or
+	// the scale of the page and text matrix is zero; a caller's own run may
+	// have none. A quarter of the size here, not the third a silent font gets,
+	// so that such runs break as before.
+	if space == 0 {
+		space = prev.tall() * 0.25
 	}
 	return gap > space*0.3
 }

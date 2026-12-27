@@ -198,14 +198,14 @@ func tableLines(runs []Run) [][]Run {
 func minGap(runs []Run, spaces float64) float64 {
 	widths := make([]float64, 0, len(runs))
 	for _, r := range runs {
-		w := r.columnSpace
-		if w <= 0 {
-			// No positive advance for code 32, for want of a width or because
-			// the size or the horizontal scale is zero or negative: a quarter
-			// of an em. Not the third of an em [Run.Space] takes for a silent
-			// font: that changed the tables found on 7 pages of 603 files (21
-			// to 16), neither set verified.
-			w = r.Size * 0.25
+		w := max(r.columnSpace, -r.columnSpace)
+		if w == 0 {
+			// No advance for code 32, for want of a width or because the size
+			// or the horizontal scale is zero: a quarter of an em. Not the
+			// third of an em [Run.Space] takes for a silent font: that changed
+			// the tables found on 7 pages of 603 files (21 to 16), neither set
+			// verified.
+			w = r.tall() * 0.25
 		}
 		if w > 0 {
 			widths = append(widths, w)
@@ -229,14 +229,13 @@ func minGap(runs []Run, spaces float64) float64 {
 // followed by a narrow one inside it would otherwise look like a gap.
 func gapsIn(line []Run, gap float64) []interval {
 	var out []interval
-	right := line[0].X + line[0].Width
+	_, right := line[0].across()
 	for _, r := range line[1:] {
-		if r.X-right >= gap {
-			out = append(out, interval{right, r.X})
+		left, end := r.across()
+		if left-right >= gap {
+			out = append(out, interval{right, left})
 		}
-		if end := r.X + r.Width; end > right {
-			right = end
-		}
+		right = max(right, end)
 	}
 	return out
 }
@@ -251,11 +250,9 @@ func gapsIn(line []Run, gap float64) []interval {
 // cell was neither a bullet nor empty it was also what kept that list from
 // being recognised as one.
 func tooFarBelow(prev, next []Run) bool {
-	size := prev[0].Size
+	size := prev[0].tall()
 	for _, r := range prev {
-		if r.Size > size {
-			size = r.Size
-		}
+		size = max(size, r.tall())
 	}
 	if size <= 0 {
 		// Text set at no size says nothing about how far apart its lines
@@ -275,7 +272,8 @@ func clip(seps []interval, line []Run, gap float64) []interval {
 	for _, s := range seps {
 		pieces := []interval{s}
 		for _, r := range line {
-			pieces = without(pieces, interval{r.X, r.X + r.Width})
+			left, right := r.across()
+			pieces = without(pieces, interval{left, right})
 		}
 		for _, p := range pieces {
 			if p.end-p.start >= gap {
@@ -441,12 +439,13 @@ func isMark(cell string) bool {
 // so there is always a first run to start from.
 func boxOf(block [][]Run) (x, y, w, h float64) {
 	first := block[0][0]
-	left, bottom := first.X, first.Y
-	right, top := first.X+first.Width, first.Y+first.Size
+	left, right := first.across()
+	bottom, top := first.Y, first.Y+first.tall()
 	for _, line := range block {
 		for _, r := range line {
-			left, bottom = min(left, r.X), min(bottom, r.Y)
-			right, top = max(right, r.X+r.Width), max(top, r.Y+r.Size)
+			start, end := r.across()
+			left, bottom = min(left, start), min(bottom, r.Y)
+			right, top = max(right, end), max(top, r.Y+r.tall())
 		}
 	}
 	return left, bottom, right - left, top - bottom
