@@ -93,7 +93,7 @@ var maxBytes int64 = 256 << 20
 // struct a run or an image is, and the tables a font read from a dictionary
 // holds beyond its embedded program.
 const (
-	runBytes   = 160 // a Run is 136 bytes; the spare room of the slice holding it is not all counted
+	runBytes   = 160 // a Run is 144 bytes on 64 bits; the spare room of the slice holding it is not all counted
 	imageBytes = 256 // an Image is about 200 bytes with its matrix and name
 	fontBytes  = 4 << 10
 )

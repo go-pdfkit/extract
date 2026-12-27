@@ -59,6 +59,9 @@ func TestHowWideASpaceIs(t *testing.T) {
 		{"C1", "<0001>", 2.78},
 		{"C2", "<0001>", 10.0 / 3},
 		{"C3", "<0001>", 10.0 / 3},
+		// Tz narrows the space with everything else, stated or assumed.
+		{"S1", "50 Tz (a)", 1.39},
+		{"C2", "50 Tz <0001>", 5.0 / 3},
 	} {
 		// Turned on its side, a space is the same length along the line.
 		d := pageWith(t, "BT /"+c.font+" 10 Tf 0 1 -1 0 100 20 Tm "+c.show+" Tj ET", spaceFonts)
