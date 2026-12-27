@@ -510,7 +510,8 @@ func (e *extractor) show(g *state, s []byte) {
 		Unreadable: unreadable,
 		Op:         e.op,
 		InForm:     e.depth > 0,
-		turned:     width < 0 && start.a < 0,
+		turned:     start.a < 0,
+		mirrored:   g.text.size*g.text.scale < 0,
 
 		columnSpace: f.Width(' ') * g.text.size * g.text.scale * scale,
 	})
