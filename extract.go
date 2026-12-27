@@ -302,9 +302,9 @@ func wantsSpace(prev, next Run, gap float64) bool {
 	// what a gap is compared with.
 	space := max(prev.Space, -prev.Space)
 	// A run from [Runs] has a Space unless its size, its horizontal scale or
-	// the page's scale is zero; a caller's own run may have none. A quarter of
-	// the size here, not the third a silent font gets, so that such runs break
-	// as before.
+	// the scale of the page and text matrix is zero; a caller's own run may
+	// have none. A quarter of the size here, not the third a silent font gets,
+	// so that such runs break as before.
 	if space == 0 {
 		space = prev.tall() * 0.25
 	}
