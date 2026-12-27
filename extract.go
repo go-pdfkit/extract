@@ -73,8 +73,8 @@ type Run struct {
 	Part   int
 	// columnSpace is the advance of code 32, space or not: what the gap between
 	// two columns of a table is counted in. [minGap] was tuned on it, and on a
-	// composite font, where it is often a whole em, counting columns in Space
-	// instead takes every numbered list for a table.
+	// composite font it is often a whole em. Counting columns in Space instead
+	// about doubled the tables found on the pages it changed (709 to 1383).
 	columnSpace float64
 }
 
@@ -280,6 +280,9 @@ func wantsSpace(prev, next Run, gap float64) bool {
 		return false
 	}
 	space := prev.Space
+	// A run from [Runs] has no Space only at no size or a horizontal scale of
+	// zero or less; a caller's own may have none. A quarter of the size here,
+	// not the third a silent font gets, so that such runs break as before.
 	if space <= 0 {
 		space = prev.Size * 0.25
 	}

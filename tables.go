@@ -200,8 +200,9 @@ func minGap(runs []Run, spaces float64) float64 {
 	for _, r := range runs {
 		w := r.columnSpace
 		if w <= 0 {
-			// A font that says nothing about its space: a quarter of an em is
-			// what [wantsSpace] assumes for the same reason.
+			// No width for code 32: a quarter of an em. Not the third of an
+			// em [Run.Space] takes for a silent font: that changed the tables
+			// found on 7 pages of 603 files (21 to 16), neither set verified.
 			w = r.Size * 0.25
 		}
 		if w > 0 {
