@@ -486,6 +486,16 @@ func (e *extractor) show(g *state, s []byte) {
 	if e.wantGlyphs {
 		part = e.part
 	}
+	// What a word gap is measured against: the font's own space, or a third of
+	// the size where it states none, which puts the break at a tenth of the
+	// size, where poppler puts it. Not f.Width(' '): code 32 of a composite
+	// font is whatever glyph carries that number, and the width of a code that
+	// lists none is a default, a whole em as often as not, which no gap between
+	// two words comes near (go-pdfkit/extract#28).
+	space := 1.0 / 3
+	if w, ok := f.SpaceWidth(); ok {
+		space = w
+	}
 	e.runs = append(e.runs, Run{
 		Glyphs:     glyphs,
 		Part:       part,
@@ -495,11 +505,13 @@ func (e *extractor) show(g *state, s []byte) {
 		Width:      width * scale,
 		Size:       g.text.size * scale,
 		Font:       g.text.fontName,
-		Space:      f.Width(' ') * g.text.size * g.text.scale * scale,
+		Space:      space * g.text.size * g.text.scale * scale,
 		Invisible:  g.text.mode == 3,
 		Unreadable: unreadable,
 		Op:         e.op,
 		InForm:     e.depth > 0,
+
+		columnSpace: f.Width(' ') * g.text.size * g.text.scale * scale,
 	})
 }
 
