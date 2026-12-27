@@ -280,9 +280,11 @@ func wantsSpace(prev, next Run, gap float64) bool {
 		return false
 	}
 	space := prev.Space
-	// A run from [Runs] has no Space only at no size or a horizontal scale of
-	// zero or less; a caller's own may have none. A quarter of the size here,
-	// not the third a silent font gets, so that such runs break as before.
+	// A run from [Runs] has a positive Space unless its size, its horizontal
+	// scale or the page's scale is zero, or exactly one of the size and the
+	// horizontal scale is negative; a caller's own run may have none. A quarter
+	// of the size here, not the third a silent font gets, so that such runs
+	// break as before.
 	if space <= 0 {
 		space = prev.Size * 0.25
 	}
