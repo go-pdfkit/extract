@@ -186,9 +186,9 @@ func tableLines(runs []Run) [][]Run {
 }
 
 // minGap is how many points wide a gap has to be here. It is measured from
-// the page's own text — the middle space width among its runs — because a gap
-// of four points separates columns in a footnote and falls inside a word in a
-// title.
+// the page's own text — the middle, among its runs, of the advances their fonts
+// give code 32 — because a gap of four points separates columns in a footnote
+// and falls inside a word in a title.
 //
 // The middle one, and not the narrowest or the widest, because both of those
 // let one line decide for the page and they fail in opposite directions: the
@@ -198,7 +198,7 @@ func tableLines(runs []Run) [][]Run {
 func minGap(runs []Run, spaces float64) float64 {
 	widths := make([]float64, 0, len(runs))
 	for _, r := range runs {
-		w := r.Space
+		w := r.columnSpace
 		if w <= 0 {
 			// A font that says nothing about its space: a quarter of an em is
 			// what [wantsSpace] assumes for the same reason.

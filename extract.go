@@ -30,7 +30,9 @@ type Run struct {
 	// Font is the name the page's resources give the font.
 	Font string
 	// Space is how wide a space would be here, which is what says whether a
-	// gap between two runs is a word break or only kerning.
+	// gap between two runs is a word break or only kerning. It is the advance
+	// the font states for its own space, and a third of the size where the font
+	// states none.
 	Space float64
 	// Invisible reports text drawn in the mode that puts no ink on the page.
 	// It is how a scanner puts what it read underneath the picture it read it
@@ -69,6 +71,11 @@ type Run struct {
 	// [RunsWith] with [Options.Glyphs], and are nil and 0 otherwise.
 	Glyphs []Glyph
 	Part   int
+	// columnSpace is the advance of code 32, space or not: what the gap between
+	// two columns of a table is counted in. [minGap] was tuned on it, and on a
+	// composite font, where it is often a whole em, counting columns in Space
+	// instead takes every numbered list for a table.
+	columnSpace float64
 }
 
 // A Span is a byte range in a content stream: From is the first byte of an
